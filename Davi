@@ -1,4 +1,4 @@
--- Script Hub | Nimbus Edition | Violence District V8.5 | Nimbus UI; isolated startup; no HTTP startup
+-- Script Hub | Obsidian Edition | Violence District V8.6 | Obsidian UI; isolated startup; no HTTP startup
 -- Owner: CEN | Script Hub Development Team
 -- Rebuild of V5.2.4. Use only in an experience you own or are authorized to test.
 -- Client-side observations and tests; server acceptance is not established.
@@ -6,7 +6,7 @@
 -- No anti-cheat bypass, hidden remote discovery, or automatic external messages.
 -- Optional local features default OFF. The speed monitor is read-only.
 
-local VERSION = '8.5.0'
+local VERSION = '8.6.0'
 local INVITE = 'https://discord.gg/qJPGNJdze'
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function finite(x) return type(x)=='number' and x==x and x>-math.huge and x<math.huge end
@@ -200,7 +200,7 @@ local function clearBoot()
 end
 local function start()
 boot.stage='Waiting for local game'
-bootMessage('Starting Nimbus UI...',false)
+bootMessage('Starting Obsidian UI...',false)
 local P=game:GetService('Players')
 local R=game:GetService('RunService')
 local I=game:GetService('UserInputService')
@@ -1035,7 +1035,7 @@ local function setPreference(k,v)
 end
 local function windowAvailable()
     local w=A.window
-    return w and w.Gui and w.Gui.Parent==A.pg and w.Main and w.Main.Parent==w.Gui
+    return w and w.Gui and w.Gui.Parent==A.pg and w.Main and w.Root and w.Root.Parent==w.Gui and w.Main.Parent==w.Root
 end
 local function menuLossReason(t)
     if not A.uiReady then return nil end
@@ -1043,7 +1043,7 @@ local function menuLossReason(t)
     local attached=windowAvailable() and me:FindFirstChildOfClass('PlayerGui')==A.pg
     if not attached then return 'Menu or PlayerGui removed' end
     local masked=Input.pending and Input.pending.mask==w.Main
-    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,not not (w.Floating and w.Pill and w.Pill.Parent==w.Gui and w.Pill.Visible),not not masked)
+    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,not not (w.Floating and w.Pill and w.Pill.Parent==w.Root and w.Pill.Visible),not not masked)
     if reason=='Menu hidden without restore control' then
         A.hiddenSince=A.hiddenSince or t
         if t-A.hiddenSince<0.5 then return nil end
@@ -1098,137 +1098,275 @@ local function buildDock()
     A.bannerSub=line('',68,16,11,C(195,172,198),false)
 end
 
--- Nimbus UI 1.0: local layout inspired by WindUI; not the upstream WindUI library. No HTTP or animation service.
+-- Obsidian UI 1.0 embedded; replaces Nimbus completely.
 local function loadLibrary()
     if A.lib then return A.lib end
-    boot.stage='Initialize Nimbus UI'
-    local lib={requested=1}
-    local P={base=C(19,20,27),nav=C(25,26,35),panel=C(28,30,40),card=C(39,41,54),text=C(248,249,255),sub=C(183,188,209),line=C(71,77,102),on=C(81,105,204)}
-    local function block(parent,x,y,w,h,color)
-        return make('Frame',{Position=UDim2.new(0,x,0,y),Size=w or UDim2.new(1,0,0,h),BackgroundColor3=color or P.panel,BorderSizePixel=0},parent)
+    boot.stage='Initialize Obsidian UI'
+    local function embeddedObsidian()
+-- Obsidian UI 1.0 | Native Roblox UI module, for your own experience.
+-- Install as a ModuleScript in ReplicatedStorage. No external dependencies.
+local UI = {}
+local Players = game:GetService('Players')
+local TweenService = game:GetService('TweenService')
+local UIS = game:GetService('UserInputService')
+local C = Color3.fromRGB
+local U = UDim2.new
+local V = Vector2.new
+local palette = {bg=C(12,15,23), rail=C(17,21,32), card=C(25,30,44), line=C(48,56,76), text=C(244,247,255), muted=C(161,174,200), accent=C(139,157,255), good=C(85,226,176)}
+local function make(class,parent,props)
+    local o=Instance.new(class)
+    for k,v in pairs(props or {}) do
+        if k=='AutomaticCanvasSize' or k=='TextTruncate' or k=='ApplyStrokeMode' or k=='ScrollBarImageColor3' then pcall(function() o[k]=v end) else o[k]=v end
     end
-    local function txt(parent,value,x,y,w,h,size,color,bold)
-        return make('TextLabel',{Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,-x,0,h),BackgroundTransparency=1,Text=tostring(value or ''),TextColor3=color or P.text,TextSize=size or 13,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true},parent)
-    end
-    local function btn(parent,value,x,y,w,h,color)
-        local b=make('TextButton',{Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,-x,0,h),BackgroundColor3=color or P.card,BorderSizePixel=0,Text=tostring(value),TextColor3=P.text,TextSize=13,Font=Enum.Font.GothamMedium,TextWrapped=true,AutoButtonColor=true},parent)
-        rounded(b,8); return b
-    end
-    local function scroll(parent,x,y,w,h,name)
-        return make('ScrollingFrame',{Name=name or 'Scroll',Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,0,0,h),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y},parent)
-    end
-    function lib:Notify(o)
-        pcall(function() game:GetService('StarterGui'):SetCore('SendNotification',{Title=o.Title,Text=o.Message,Duration=o.Duration or 4}) end)
-    end
-    function lib:SetUIScale(v) self.requested=clamp(v,.6,1.4); if self.resize then self.resize() end end
-    function lib:CreateWindow(opts)
-        local scope=Scope.new(); local w={Floating=false}; local gui
-        local ok,err=pcall(function()
-            gui=make('ScreenGui',{Name='SH_VD_Native',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil); w.Gui=gui
-            local main=block(gui,0,0,UDim2.fromOffset(680,460),460,P.base); main.Name='Main'; main.AnchorPoint=Vector2.new(.5,.5); main.Position=UDim2.fromScale(.5,.5); main.ClipsDescendants=true; rounded(main,16); w.Main=main
-            pcall(function() make('UIStroke',{Color=P.line,Thickness=1,Transparency=.25},main) end)
-            pcall(function() make('UIGradient',{Color=ColorSequence.new(C(255,255,255),C(202,211,240)),Rotation=100},main) end)
-            local scale=make('UIScale',{Scale=1},main)
-            local top=block(main,0,0,UDim2.new(1,0,0,62),62,P.nav)
-            local logo=btn(top,'SH',12,10,UDim2.fromOffset(42,42),42,accent); logo.Active=false; logo.AutoButtonColor=false; logo.TextColor3=P.base; logo.TextSize=17
-            local head=txt(top,'SCRIPT HUB',65,8,UDim2.new(1,-123,0,25),25,19,P.text,true)
-            txt(top,'VIOLENCE DISTRICT / V'..VERSION,65,33,UDim2.new(1,-123,0,18),18,10,P.sub,false)
-            local min=btn(top,'−',0,10,UDim2.fromOffset(42,42),42,P.card); min.Name='MinimizeMenu'; min.Position=UDim2.new(1,-53,0,10); min.TextSize=24
-            local rule=block(main,0,62,UDim2.new(1,0,0,2),2,accent)
-            local nav=block(main,0,64,UDim2.new(0,134,1,-64),0,P.nav)
-            txt(nav,'MENU',10,4,UDim2.new(1,-20,0,22),22,10,P.sub,true)
-            local navList=scroll(nav,6,28,UDim2.new(1,-12,1,-40),0,'Navigation')
-            local host=block(main,146,76,UDim2.new(1,-158,1,-88),0,P.base)
-            local pill=btn(gui,'SH',0,0,UDim2.fromOffset(58,48),48,accent); pill.Name='RestoreMenu'; pill.AnchorPoint=Vector2.new(1,.5); pill.Position=UDim2.new(1,-12,.5,0); pill.Visible=false; pill.TextColor3=P.base; pill.TextSize=19; w.Pill=pill
-            local tabs={}; local selected; local accentItems={{logo,'BackgroundColor3'},{rule,'BackgroundColor3'},{pill,'BackgroundColor3'}}
-            local function tint(obj,prop) accentItems[#accentItems+1]={obj,prop} end
-            local function select(entry)
-                selected=entry
-                for _,t in ipairs(tabs) do t.page.Visible=t==entry; t.button.BackgroundColor3=t==entry and accent or P.card; t.button.TextColor3=t==entry and P.base or P.text end
-            end
-            local function resize()
-                local s=gui.AbsoluteSize; if not s or s.X<=0 or s.Y<=0 then return end
-                local k=math.min(lib.requested, s.X*.96/320, s.Y*.94/270)
-                k=math.max(.1,k); scale.Scale=k
-                local width=math.min(720,math.floor(s.X*.96/k)); local height=math.min(510,math.floor(s.Y*.94/k)); main.Size=UDim2.fromOffset(width,height)
-                local nw=width<480 and 93 or 134; nav.Size=UDim2.new(0,nw,1,-64); host.Position=UDim2.fromOffset(nw+10,76); host.Size=UDim2.new(1,-nw-20,1,-88); head.TextSize=width<400 and 15 or 19
-            end
-            lib.resize=resize
-            function w:SetAccent(v) accent=v; for _,a in ipairs(accentItems) do if a[1].Parent then a[1][a[2]]=v end end; if selected then select(selected) end end
-            function w:Center() main.Position=UDim2.fromScale(.5,.5) end
-            function w:SetVisible(v)
-                A.revision=A.revision+1; A.desiredVisible=not not v; gui.Enabled=true
-                if v then main.Visible=true; self.Floating=false; pill.Visible=false else pill.Visible=true; self.Floating=true; main.Visible=false end
-            end
-            function w:RestoreFromPill() self:SetVisible(true) end
-            function w:Destroy() scope:close(); lib.resize=nil; destroy(gui) end
-            scope:connect(min.Activated,function() if A.alive and A.uiReady and A.window==w then w:SetVisible(false) end end)
-            scope:connect(pill.Activated,function() if A.alive and A.uiReady and A.window==w then w:SetVisible(true) end end)
-            pcall(function() scope:connect(gui:GetPropertyChangedSignal('AbsoluteSize'),resize) end)
-            function w:CreateTab(o)
-                local n=#tabs+1; local b=btn(navList,o.Name,0,(n-1)*46,UDim2.new(1,-4,0,40),40); b.Name='Tab_'..o.Name; navList.CanvasSize=UDim2.fromOffset(0,n*46)
-                local page=scroll(host,0,0,UDim2.fromScale(1,1),0,o.Name); page.Visible=false
-                local entry={page=page,button=b}; tabs[n]=entry; scope:connect(b.Activated,function() select(entry) end); if not selected then select(entry) end
-                local sections={}; local tab={}
-                local function relayout()
-                    local y=0; for _,s in ipairs(sections) do s.frame.Position=UDim2.fromOffset(0,y); s.frame.Size=UDim2.new(1,-8,0,s.height); y=y+s.height+10 end; page.CanvasSize=UDim2.fromOffset(0,y)
-                end
-                function tab:CreateSection(o2)
-                    local panel=block(page,0,0,UDim2.new(1,-8,0,40),40,P.panel); rounded(panel,11)
-                    local h=txt(panel,o2.Name,10,5,UDim2.new(1,-20,0,27),27,15,accent,true); tint(h,'TextColor3')
-                    local data={frame=panel,height=40,rows={}}; sections[#sections+1]=data; relayout()
-                    local sec={}
-                    local function reflowRows()
-                        local y=40; for _,r in ipairs(data.rows) do r.obj.Position=UDim2.fromOffset(8,y); r.obj.Size=UDim2.new(1,-16,0,r.height); y=y+r.height+8 end; data.height=y; relayout()
-                    end
-                    local function row(height)
-                        local obj=block(panel,8,data.height,UDim2.new(1,-16,0,height),height,P.card); rounded(obj,8); local item={obj=obj,height=height}; data.rows[#data.rows+1]=item; data.height=data.height+height+8; relayout(); return obj,item
-                    end
-                    local function labelRow(r,name,height) return txt(r,name,10,0,UDim2.new(1,-20,0,height),height,13,P.text,true) end
-                    function sec:CreateTextDisplay(o3)
-                        local function bodyHeight(v) return math.max(52,math.min(176,20+math.ceil(#tostring(v)/28)*16)) end
-                        local bh=bodyHeight(o3.Content); local r,item=row(28+bh); labelRow(r,o3.Title,28); local body=txt(r,o3.Content,10,28,UDim2.new(1,-20,0,bh),bh,12,P.sub,false); body.TextYAlignment=Enum.TextYAlignment.Top
-                        return {Set=function(_,v) body.Text=tostring(v); local nextHeight=bodyHeight(v); if nextHeight~=bh then bh=nextHeight; body.Size=UDim2.new(1,-20,0,bh); item.height=28+bh; reflowRows() end end}
-                    end
-                    function sec:CreateButton(o3)
-                        local r=row(46); local b2=btn(r,o3.Name..'  >',0,0,UDim2.fromScale(1,1),46); scope:connect(b2.Activated,o3.Callback); return b2
-                    end
-                    function sec:CreateToggle(o3)
-                        local r=row(49); local b2=btn(r,'',0,0,UDim2.fromScale(1,1),49); b2.AutoButtonColor=false
-                        txt(b2,o3.Name,9,0,UDim2.new(1,-77,0,49),49,13,P.text,true)
-                        local state=block(b2,0,13,UDim2.fromOffset(48,24),24,P.nav); state.Position=UDim2.new(1,-58,0,13); rounded(state,12); state.Active=false
-                        local knob=block(state,3,3,UDim2.fromOffset(18,18),18,C(245,247,255)); rounded(knob,9); knob.Active=false
-                        local val; local function set(v) val=not not v; state.BackgroundColor3=val and P.on or P.nav; knob.Position=UDim2.fromOffset(val and 27 or 3,3) end
-                        local function click() set(not val); o3.Callback(val) end
-                        set(o3.CurrentValue); scope:connect(b2.Activated,click); return {Set=function(_,v) set(v) end}
-                    end
-                    function sec:CreateSlider(o3)
-                        local lo,hi=o3.Range[1],o3.Range[2]; local step=o3.Increment or 1; local v=clamp(o3.CurrentValue,lo,hi); local r=row(90)
-                        labelRow(r,o3.Name,29)
-                        local minus=btn(r,'−',7,35,UDim2.fromOffset(37,44),44,P.nav); local plus=btn(r,'+',0,35,UDim2.fromOffset(37,44),44,P.nav); plus.Position=UDim2.new(1,-44,0,35)
-                        local bar=btn(r,'',50,35,UDim2.new(1,-100,0,44),44,P.nav); local fill=block(bar,0,36,UDim2.new(0,0,0,5),5,accent); rounded(fill,2); tint(fill,'BackgroundColor3')
-                        local function set(x) local k=tonumber(x); if finite(k) then v=clamp(k,lo,hi) end; bar.Text=('%g'):format(v); fill.Size=UDim2.new(hi>lo and (v-lo)/(hi-lo) or 0,0,0,5) end
-                        local function change(x) set(x); o3.Callback(v) end
-                        set(v); scope:connect(minus.Activated,function() change(v-step) end); scope:connect(plus.Activated,function() change(v+step) end)
-                        scope:connect(bar.InputBegan,function(input) if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end; if bar.AbsoluteSize.X<=0 then return end; local f=clamp((input.Position.X-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1); change(lo+math.floor(f*(hi-lo)/step+.5)*step) end)
-                        return {Set=function(_,x) set(x) end}
-                    end
-                    function sec:CreateInput(o3)
-                        local r=row(76); labelRow(r,o3.Name,28)
-                        local b2=make('TextBox',{Position=UDim2.fromOffset(7,30),Size=UDim2.new(1,-14,0,40),BackgroundColor3=P.nav,BorderSizePixel=0,TextColor3=P.text,PlaceholderText=o3.Placeholder or '',Text=o3.CurrentValue or '',TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false},r); rounded(b2,7); scope:connect(b2.FocusLost,function() o3.Callback(b2.Text) end); return b2
-                    end
-                    function sec:CreateColorPicker(o3)
-                        local r=row(77); labelRow(r,o3.Name,28); local sw=make('ScrollingFrame',{Position=UDim2.fromOffset(7,31),Size=UDim2.new(1,-14,0,40),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,CanvasSize=UDim2.fromOffset(7*43,0),ScrollingDirection=Enum.ScrollingDirection.X},r)
-                        local colors2={o3.Default,C(95,219,177),C(91,179,255),C(180,127,255),C(255,110,143),C(255,213,102),C(255,255,255)}
-                        for i,col in ipairs(colors2) do local choice=btn(sw,'', (i-1)*43,0,UDim2.fromOffset(37,35),35,col); scope:connect(choice.Activated,function() o3.Callback(col) end) end; return r
-                    end
-                    return sec
-                end
-                return tab
-            end
-            gui.Parent=A.pg; gui.Enabled=true; main.Visible=true; pcall(resize)
+    o.Parent=parent
+    return o
+end
+local function rounded(o,r) make('UICorner',o,{CornerRadius=UDim.new(0,r or 10)}); return o end
+local function stroke(o,color,alpha) return make('UIStroke',o,{Color=color,Transparency=alpha or 0,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
+local function frame(p,color,pos,size)
+    return make('Frame',p,{BackgroundColor3=color,BorderSizePixel=0,Position=pos or U(0,0,0,0),Size=size or U(1,0,1,0)})
+end
+local function label(p,txt,size,color,pos,sz,bold)
+    return make('TextLabel',p,{BackgroundTransparency=1,Text=tostring(txt or ''),Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=size or 14,TextColor3=color,Position=pos or U(0,0,0,0),Size=sz or U(1,0,1,0),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+local function button(p,txt,col,bg,pos,sz)
+    return rounded(make('TextButton',p,{BackgroundColor3=bg,BorderSizePixel=0,Text=txt,TextColor3=col,Font=Enum.Font.GothamBold,TextSize=13,Position=pos,Size=sz,AutoButtonColor=false}),9)
+end
+local function opt(t,a,b,default) local v=t[a]; if v==nil then v=t[b] end; if v==nil then return default end; return v end
+local function quant(v,a,b,s) v=math.clamp(tonumber(v) or a,a,b); if v==b then return b end; return math.clamp(a+math.floor((v-a)/s+0.5)*s,a,b) end
+function UI:CreateWindow(cfg)
+    cfg=cfg or {}; local p=palette; local accent=cfg.Accent or p.accent
+    local player=Players.LocalPlayer; assert(player,'Use a LocalScript on the client')
+    local parent=cfg.Parent or player:WaitForChild('PlayerGui')
+    local id=cfg.Id or 'ObsidianUI'; local old=parent:FindFirstChild(id); if old then old:Destroy() end
+    local w={Tabs={},Flags={},_connections={},_controls={},_alive=true,_hidden=false,Floating=false}
+    local requestedScale=1; local targetScale=1
+    local function on(signal,fn) local c=signal:Connect(function(...) if w._alive then fn(...) end end); table.insert(w._connections,c); return c end
+    local animations=setmetatable({},{__mode='k'})
+    local function tween(o,props,d)
+        if not w._alive then return end
+        local ok=pcall(function()
+            if animations[o] then animations[o]:Cancel() end
+            local t=TweenService:Create(o,TweenInfo.new(d or .18,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),props); animations[o]=t; t:Play()
         end)
-        if not ok then scope:close(); destroy(gui); lib.resize=nil; error(err) end
+        if not ok then for k,v in pairs(props) do pcall(function() o[k]=v end) end end
+    end
+    local function call(fn,...) if fn then local ok,err=pcall(fn,...); if not ok then warn('[Obsidian] '..tostring(err)) end end end
+    local gui=make('ScreenGui',parent,{Name=id,ResetOnSpawn=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=false})
+    local root=frame(gui,p.bg); root.BackgroundTransparency=1; root.Active=false
+    local main=rounded(frame(root,p.bg,U(.5,0,.5,0),U(0,760,0,490)),18); main.AnchorPoint=V(.5,.5); main.ClipsDescendants=true; stroke(main,p.line,.15)
+    local scale=make('UIScale',main,{Scale=1})
+    local grad=make('UIGradient',main,{Color=ColorSequence.new(C(255,255,255),C(199,210,255)),Rotation=90})
+    local header=frame(main,p.rail,U(0,0,0,0),U(1,0,0,68)); header.Active=true
+    local logo=rounded(frame(header,accent,U(0,15,0,15),U(0,38,0,38)),12)
+    local lg=label(logo,'SH',22,p.bg,nil,nil,true); lg.TextXAlignment=Enum.TextXAlignment.Center
+    label(header,opt(cfg,'Name','name','OBSIDIAN'),19,p.text,U(0,65,0,10),U(1,-170,0,25),true)
+    label(header,opt(cfg,'Subtitle','subtitle','Interface suite / 01'),11,p.muted,U(0,65,0,35),U(1,-170,0,18))
+    local min=button(header,'—',p.text,p.card,U(1,-94,0,15),U(0,36,0,38))
+    local close=button(header,'×',p.text,p.card,U(1,-50,0,15),U(0,36,0,38)); close.TextSize=21
+    local line=frame(main,p.line,U(0,0,0,68),U(1,0,0,1))
+    local rail=frame(main,p.rail,U(0,0,0,69),U(0,168,1,-69))
+    local nav=make('ScrollingFrame',rail,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,8,0,12),Size=U(1,-16,1,-58),ScrollBarThickness=2,ScrollBarImageColor3=accent,CanvasSize=U(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y})
+    make('UIListLayout',nav,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+    local foot=label(rail,'●  UI READY',10,p.good,U(0,12,1,-40),U(1,-18,0,26),true)
+    local content=frame(main,p.bg,U(0,168,0,69),U(1,-168,1,-69)); content.ClipsDescendants=true
+    local heading=label(content,'Overview',22,p.text,U(0,16,0,9),U(1,-32,0,28),true)
+    local search=rounded(make('TextBox',content,{BackgroundColor3=p.card,BorderSizePixel=0,Position=U(0,16,0,46),Size=U(1,-32,0,38),Text='',PlaceholderText='Search controls…',PlaceholderColor3=p.muted,TextColor3=p.text,Font=Enum.Font.Gotham,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left}),10)
+    make('UIPadding',search,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
+    local restore=button(root,'SH  /  OPEN',p.bg,accent,U(0,14,.45,0),U(0,100,0,48)); restore.Visible=false; restore.ZIndex=20
+    local toastHost=frame(root,p.bg,U(1,-12,1,-12),U(0,290,0,210)); toastHost.AnchorPoint=V(1,1); toastHost.BackgroundTransparency=1; toastHost.ZIndex=30
+    make('UIListLayout',toastHost,{Padding=UDim.new(0,8),VerticalAlignment=Enum.VerticalAlignment.Bottom,SortOrder=Enum.SortOrder.LayoutOrder})
+    w.Gui=gui; w.Root=root; w.Main=main; w.Pill=restore
+    local drag,activeSlider,compact,selected=nil,nil,false,nil
+    local function clampCenter(x,y)
+        local s=root.AbsoluteSize; local m=main.AbsoluteSize
+        return math.clamp(x,m.X/2,math.max(m.X/2,s.X-m.X/2)),math.clamp(y,m.Y/2,math.max(m.Y/2,s.Y-m.Y/2))
+    end
+    local function responsive()
+        local s=root.AbsoluteSize; if s.X<=0 or s.Y<=0 then return end
+        targetScale=math.max(.1,math.min(requestedScale,(s.X-20)/320,(s.Y-20)/270)); scale.Scale=targetScale
+        local width=math.min(780,math.max(1,(s.X-20)/targetScale)); local height=math.min(510,math.max(1,(s.Y-20)/targetScale))
+        compact=width<570; local r=compact and 56 or 168
+        main.Size=U(0,width,0,height); main.Position=U(.5,0,.5,0)
+        rail.Size=U(0,r,1,-69); content.Position=U(0,r,0,69); content.Size=U(1,-r,1,-69)
+        foot.Text=compact and '●' or '●  UI READY'
+        toastHost.Size=U(0,math.min(290,math.max(1,s.X-24)),0,210)
+        for _,t in ipairs(w.Tabs) do t.Nav.Text=compact and t.Short or ('  '..t.Short..'   '..t.Name) end
+    end
+    function w:Center() main.Position=U(.5,0,.5,0) end
+    function w:SetUIScale(v) requestedScale=math.clamp(tonumber(v) or 1,.6,1.4); responsive() end
+    function w:SetAccent(v)
+        local old=accent; accent=v
+        for _,o in ipairs(gui:GetDescendants()) do
+            for _,k in ipairs({'BackgroundColor3','TextColor3','ScrollBarImageColor3','Color'}) do
+                pcall(function() if o[k]==old then o[k]=v end end)
+            end
+        end
+    end
+    function w:Notify(c)
+        c=c or {}; local n=rounded(frame(toastHost,p.card,nil,U(1,0,0,64)),12); stroke(n,accent,.48)
+        label(n,opt(c,'Title','title','Obsidian'),14,p.text,U(0,12,0,8),U(1,-24,0,20),true)
+        local body=label(n,opt(c,'Content','content',''),12,p.muted,U(0,12,0,29),U(1,-24,0,28)); body.TextWrapped=true; body.TextTruncate=Enum.TextTruncate.None
+        task.delay(math.clamp(tonumber(c.Duration or c.duration) or 3,1,15),function() if n.Parent then n:Destroy() end end)
+    end
+    function w:SetVisible(v)
+        if not self._alive then return end
+        local wasHidden=self._hidden; self._hidden=not v; self.Floating=not v; restore.Visible=not v; main.Visible=v; drag=nil; activeSlider=nil
+        if cfg.OnVisibilityChanged then call(cfg.OnVisibilityChanged,v) end
+        if v and wasHidden then scale.Scale=targetScale*.96; tween(scale,{Scale=targetScale},.22) end
+    end
+    function w:RestoreFromPill() self:SetVisible(true) end
+    function w:Destroy()
+        if not self._alive then return end; self._alive=false; drag=nil; activeSlider=nil
+        for _,c in ipairs(self._connections) do c:Disconnect() end; table.clear(self._connections)
+        for _,t in pairs(animations) do t:Cancel() end
+        if gui.Parent then gui:Destroy() end
+    end
+    on(gui.Destroying,function() if w._alive then w._alive=false; for _,c in ipairs(w._connections) do c:Disconnect() end; table.clear(w._connections); for _,t in pairs(animations) do t:Cancel() end; drag=nil; activeSlider=nil end end)
+    on(min.Activated,function() w:SetVisible(false) end); on(restore.Activated,function() w:SetVisible(true) end); on(close.Activated,function() w:SetVisible(false) end)
+    on(root:GetPropertyChangedSignal('AbsoluteSize'),responsive)
+    local function pointer(i) return i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 end
+    on(header.InputBegan,function(i)
+        if not pointer(i) then return end
+        if i.Position.X>header.AbsolutePosition.X+header.AbsoluteSize.X-110 then return end
+        drag={input=i,start=V(i.Position.X,i.Position.Y),center=main.AbsolutePosition-root.AbsolutePosition+main.AbsoluteSize/2}
+    end)
+    on(UIS.InputChanged,function(i)
+        if activeSlider and (i==activeSlider.input or (activeSlider.mouse and i.UserInputType==Enum.UserInputType.MouseMovement)) then activeSlider.update(i.Position.X) end
+        if drag and (i==drag.input or (drag.input.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then
+            local v=drag.center+V(i.Position.X,i.Position.Y)-drag.start; local x,y=clampCenter(v.X,v.Y); main.Position=U(0,x,0,y)
+        end
+    end)
+    on(UIS.InputEnded,function(i) if drag and i==drag.input then drag=nil end; if activeSlider and i==activeSlider.input then activeSlider=nil end end)
+    on(UIS.InputBegan,function(i,processed) if not processed and i.KeyCode==(cfg.ToggleUIKeybind or Enum.KeyCode.RightShift) then w:SetVisible(w._hidden) end end)
+    local function filter()
+        if not selected then return end; local q=string.lower(search.Text)
+        for _,item in ipairs(selected.Rows) do item.Frame.Visible=q=='' or string.find(item.Search,q,1,true)~=nil end
+    end
+    on(search:GetPropertyChangedSignal('Text'),filter)
+    local function choose(t)
+        selected=t; heading.Text=t.Name
+        for _,other in ipairs(w.Tabs) do other.Page.Visible=other==t; tween(other.Nav,{BackgroundColor3=other==t and accent or p.rail}); other.Nav.TextColor3=other==t and p.bg or p.muted end
+        filter()
+    end
+    local function handle(o,initial,render,normalize)
+        local h={Value=initial}; local flag=opt(o,'Flag','flag',nil); local cb=opt(o,'Callback','callback',nil)
+        assert(not flag or not w._controls[flag],'Duplicate flag: '..tostring(flag))
+        function h:Set(v,silent) if not w._alive then return end; if normalize then v=normalize(v) end; if self.Value==v then return end; self.Value=v; if flag then w.Flags[flag]=v end; render(v); if not silent then call(cb,v) end end
+        function h:Get() return self.Value end
+        if flag then w.Flags[flag]=initial; w._controls[flag]=h end; render(initial); return h
+    end
+    function w:CreateTab(name,icon)
+        if type(name)=='table' then icon=name.Icon or name.icon; name=name.Name or name.name end
+        name=tostring(name or 'Tab'); local t={Name=name,Short=name:sub(1,2):upper(),Rows={}}
+        t.Nav=button(nav,t.Short,p.muted,p.rail,U(0,0,0,0),U(1,-2,0,44)); t.Nav.LayoutOrder=#self.Tabs+1; t.Nav.TextXAlignment=Enum.TextXAlignment.Center
+        t.Page=make('ScrollingFrame',content,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,16,0,96),Size=U(1,-32,1,-108),CanvasSize=U(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ScrollBarImageColor3=accent,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false})
+        make('UIListLayout',t.Page,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder}); make('UIPadding',t.Page,{PaddingRight=UDim.new(0,5),PaddingBottom=UDim.new(0,8)})
+        local function row(o,h)
+            local f=rounded(frame(t.Page,p.card,nil,U(1,0,0,h or 60)),11); f.LayoutOrder=#t.Rows+1; stroke(f,p.line,.6)
+            local n=opt(o,'Name','name','Control'); local d=opt(o,'Description','description',''); table.insert(t.Rows,{Frame=f,Search=string.lower(n..' '..d)})
+            return f,n,d
+        end
+        local function title(f,n,d,reserve)
+            local a=label(f,n,14,p.text,U(0,12,0,d=='' and 0 or 9),U(1,-(reserve or 24),0,d=='' and 54 or 20),true)
+            if d~='' then label(f,d,11,p.muted,U(0,12,0,31),U(1,-(reserve or 24),0,18)) end; return a
+        end
+        function t:CreateSection(name) local f,n=row({Name=type(name)=='table' and (name.Name or name.name) or name},32); f.BackgroundTransparency=1; f:FindFirstChildOfClass('UIStroke').Enabled=false; label(f,n:upper(),11,accent,U(0,4,0,0),U(1,-8,1,0),true); return f end
+        function t:CreateParagraph(o) local f,n,d=row({Name=o.Title or o.Name or 'Information',Description=o.Content or o.Description or ''},94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,22),true); local l=label(f,d,12,p.muted,U(0,12,0,34),U(1,-24,1,-42)); l.TextWrapped=true; l.TextTruncate=Enum.TextTruncate.None; l.TextYAlignment=Enum.TextYAlignment.Top; return f end
+        function t:CreateTextDisplay(o)
+            local f,n,d=row({Name=o.Title or 'Information',Description=o.Content or ''},94)
+            label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,22),true)
+            local l=label(f,d,12,p.muted,U(0,12,0,34),U(1,-24,1,-42)); l.TextWrapped=true; pcall(function() l.TextTruncate=Enum.TextTruncate.None end); l.TextYAlignment=Enum.TextYAlignment.Top
+            local h={}
+            function h:Set(v)
+                l.Text=tostring(v or '')
+                local lines=0; for line in (l.Text..'\n'):gmatch('(.-)\n') do lines=lines+math.max(1,math.ceil(#line/30)) end
+                f.Size=U(1,0,0,math.max(82,math.min(440,48+lines*16)))
+            end
+            h:Set(d); return h
+        end
+        function t:CreateColorPicker(o)
+            local f,n=row(o,88); label(f,n,14,p.text,U(0,12,0,7),U(1,-24,0,22),true)
+            local sw=make('ScrollingFrame',f,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,12,0,35),Size=U(1,-24,0,43),CanvasSize=U(0,7*44,0,0),ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3})
+            local choices={o.Default or accent,C(95,219,177),C(91,179,255),C(180,127,255),C(255,110,143),C(255,213,102),C(255,255,255)}
+            for i,col in ipairs(choices) do local v=col; local b=button(sw,'',p.text,v,U(0,(i-1)*44,0,0),U(0,36,0,36)); on(b.Activated,function() call(o.Callback,v) end) end
+            return f
+        end
+        function t:CreateToggle(o)
+            local f,n,d=row(o,60); title(f,n,d,74)
+            local sw=button(f,'',p.text,p.line,U(1,-59,.5,-13),U(0,47,0,26)); local dot=rounded(frame(sw,p.text,U(0,3,.5,-10),U(0,20,0,20)),10)
+            local h=handle(o,opt(o,'CurrentValue','value',false)==true,function(v) tween(sw,{BackgroundColor3=v and accent or p.line}); tween(dot,{Position=U(0,v and 24 or 3,.5,-10)}) end,function(v) return v==true end)
+            on(sw.Activated,function() h:Set(not h:Get()) end); return h
+        end
+        function t:CreateButton(o)
+            local f,n,d=row(o,60); title(f,n,d,78); local b=button(f,'RUN',p.bg,accent,U(1,-65,.5,-17),U(0,53,0,34)); on(b.Activated,function() call(opt(o,'Callback','callback',nil)) end); return b
+        end
+        function t:CreateSlider(o)
+            local f,n,d=row(o,86); local range=opt(o,'Range','range',{0,100}); local a,b=tonumber(range[1]) or 0,tonumber(range[2]) or 100; assert(b>a,'Slider range must increase'); local step=math.max(.000001,tonumber(opt(o,'Increment','increment',1)) or 1)
+            local val=label(f,'',13,accent,U(1,-92,0,9),U(0,80,0,20),true); val.TextXAlignment=Enum.TextXAlignment.Right; label(f,n,14,p.text,U(0,12,0,9),U(1,-112,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
+            local track=rounded(frame(f,p.line,U(0,12,1,-23),U(1,-24,0,6)),3); local fill=rounded(frame(track,accent,nil,U(0,0,1,0)),3); local knob=rounded(frame(track,p.text,U(0,-9,.5,-9),U(0,18,0,18)),9)
+            local hit=make('TextButton',f,{BackgroundTransparency=1,Text='',Size=U(1,-24,0,35),Position=U(0,12,1,-38),AutoButtonColor=false})
+            local norm=function(v) return quant(v,a,b,step) end
+            local h=handle(o,norm(opt(o,'CurrentValue','value',a)),function(v) local q=(v-a)/(b-a); val.Text=string.format('%.6g',v)..tostring(o.Suffix or o.suffix or ''); fill.Size=U(q,0,1,0); knob.Position=U(q,-9,.5,-9) end,norm)
+            local function update(x) if track.AbsoluteSize.X>0 then h:Set(a+math.clamp((x-track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)*(b-a)) end end
+            on(hit.InputBegan,function(i) if pointer(i) then drag=nil; activeSlider={input=i,mouse=i.UserInputType==Enum.UserInputType.MouseButton1,update=update}; update(i.Position.X) end end); return h
+        end
+        function t:CreateDropdown(o)
+            local f,n,d=row(o,94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
+            local choices=opt(o,'Options','options',{}); assert(#choices>0,'Dropdown requires options'); local b=button(f,'',p.text,p.rail,U(0,12,0,52),U(1,-24,0,32)); local opened=false
+            local list=frame(f,p.card,U(0,12,0,92),U(1,-24,0,#choices*36)); list.Visible=false; make('UIListLayout',list,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder}); f.ClipsDescendants=true
+            local function norm(v) if type(v)=='table' then v=v[1] end; for _,c in ipairs(choices) do if c==v then return c end end; return choices[1] end
+            local h=handle(o,norm(opt(o,'CurrentOption','value',choices[1])),function(v) b.Text=tostring(v)..'   ▾' end,norm)
+            local function show(v) opened=v; list.Visible=v; f.Size=U(1,0,0,v and (100+#choices*36) or 94) end
+            on(b.Activated,function() show(not opened) end)
+            for i,c in ipairs(choices) do local v=c; local item=button(list,tostring(v),p.text,p.rail,U(0,0,0,0),U(1,0,0,32)); item.LayoutOrder=i; on(item.Activated,function() h:Set(v); show(false) end) end; return h
+        end
+        function t:CreateInput(o)
+            local f,n,d=row(o,94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
+            local field=rounded(make('TextBox',f,{BackgroundColor3=p.rail,BorderSizePixel=0,Text='',TextColor3=p.text,PlaceholderColor3=p.muted,PlaceholderText=o.PlaceholderText or o.Placeholder or o.placeholder or 'Type here…',Font=Enum.Font.Gotham,TextSize=13,ClearTextOnFocus=false,Position=U(0,12,0,52),Size=U(1,-24,0,32)}),8)
+            local h=handle(o,tostring(opt(o,'CurrentValue','value','')),function(v) field.Text=v end,tostring); on(field.FocusLost,function() h:Set(field.Text) end); return h
+        end
+        table.insert(self.Tabs,t); on(t.Nav.Activated,function() choose(t) end); responsive(); if not selected then choose(t) end; return t
+    end
+    function w:SetFlag(flag,value,silent) local h=self._controls[flag]; if h then h:Set(value,silent); return true end; return false end
+    function w:GetFlag(flag) return self.Flags[flag] end
+    responsive(); scale.Scale=targetScale*.96; tween(scale,{Scale=targetScale},.28); task.defer(function() if w._alive then responsive() end end)
+    return w
+end
+return UI
+
+    end
+    local UI=embeddedObsidian()
+    local lib={requested=1}
+    function lib:Notify(o)
+        if A.window and A.window._alive then A.window:Notify({Title=o.Title,Content=o.Message,Duration=o.Duration}) end
+    end
+    function lib:SetUIScale(v)
+        self.requested=v
+        if A.window then A.window:SetUIScale(v) end
+    end
+    function lib:CreateWindow(o)
+        local ok,w=pcall(function()
+            return UI:CreateWindow({Name=o.Name,Subtitle=o.IntroSubtitle,Id='SH_VD_Native',Parent=A.pg,Accent=accent,OnVisibilityChanged=function(v)
+                A.revision=A.revision+1; A.desiredVisible=v
+            end})
+        end)
+        if not ok then destroy(A.pg:FindFirstChild('SH_VD_Native')); error(w,0) end
+        local create=w.CreateTab
+        function w:CreateTab(opts)
+            local t=create(self,opts)
+            local section=t.CreateSection
+            function t:CreateSection(o2)
+                section(self,o2)
+                local sec={}
+                for _,name in ipairs({'CreateTextDisplay','CreateButton','CreateToggle','CreateSlider','CreateInput','CreateColorPicker'}) do
+                    local method=name
+                    sec[method]=function(_,config) return t[method](t,config) end
+                end
+                return sec
+            end
+            return t
+        end
         return w
     end
     A.lib=lib; return lib
@@ -1243,7 +1381,7 @@ local function buildWindow()
     closeWindow(); local generation=A.uiGeneration; local lib=loadLibrary()
     assert(A.alive and A.uiGeneration==generation,'Menu build cancelled by lifecycle change')
     boot.stage='Create native window'
-    local w=lib:CreateWindow({Name='SCRIPT HUB | NIMBUS',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.5'})
+    local w=lib:CreateWindow({Name='SCRIPT HUB | OBSIDIAN',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.6'})
     assert(w,'Native menu returned no window')
     if not A.alive or A.uiGeneration~=generation then pcall(function() w:Destroy() end); error('Menu build cancelled by lifecycle change') end
     A.window=w
@@ -1289,7 +1427,7 @@ local function buildWindow()
     local home=tab('Home','home'); local player=tab('Player','person'); local esp=tab('ESP','eye'); local survivor=tab('Survivor','shield'); local killer=tab('Killer','sword'); local world=tab('World','target'); local misc=tab('Misc','sparkles'); local settings=tab('Settings','settings')
     local s=section(home,'Profile')
     info(s,'Local profile',maskName(me.DisplayName)..' | @'..maskName(me.Name))
-    info(s,'Script Hub','Nimbus Edition V'..VERSION..' | Owner: CEN | Violence District')
+    info(s,'Script Hub','Obsidian Edition V'..VERSION..' | Owner: CEN | Violence District')
     s=section(home,'Performance'); info(s,'LIVE / FPS & PING','Collecting local metrics...','performance'); info(s,'Session','Starting...','session')
     s=section(home,'Discord'); info(s,'Script Hub Community',INVITE); action(s,'Discord invite',function() notice('Discord',INVITE,true) end)
     s=section(player,'Movement'); info(s,'Speed Boost','Unavailable. Speed monitor does not modify WalkSpeed.'); info(s,'Speed Monitor','Waiting...','speed'); toggle(s,'Noclip (local test)','noclip'); info(s,'God Mode','Unavailable: no server-authorized damage API verified.')
@@ -1322,7 +1460,7 @@ local function buildWindow()
     local function menuRemoved(reason)
         if isCurrent() and A.uiReady then unload(reason) end
     end
-    for _,obj in ipairs({w.Gui,w.Main,A.pg}) do
+    for _,obj in ipairs({w.Gui,w.Root,w.Main,A.pg}) do
         pcall(function() A.uiScope:connect(obj.Destroying,function() menuRemoved('Menu or PlayerGui destroyed') end) end)
         pcall(function() A.uiScope:connect(obj.AncestryChanged,function()
             if isCurrent() and A.uiReady and not windowAvailable() then menuRemoved('Menu detached') end
