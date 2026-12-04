@@ -1,4 +1,4 @@
--- Script Hub | Aurora Edition | Violence District V8.4 | Aurora UI; isolated startup; no HTTP startup
+-- Script Hub | Nimbus Edition | Violence District V8.5 | Nimbus UI; isolated startup; no HTTP startup
 -- Owner: CEN | Script Hub Development Team
 -- Rebuild of V5.2.4. Use only in an experience you own or are authorized to test.
 -- Client-side observations and tests; server acceptance is not established.
@@ -6,7 +6,7 @@
 -- No anti-cheat bypass, hidden remote discovery, or automatic external messages.
 -- Optional local features default OFF. The speed monitor is read-only.
 
-local VERSION = '8.4.0'
+local VERSION = '8.5.0'
 local INVITE = 'https://discord.gg/qJPGNJdze'
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function finite(x) return type(x)=='number' and x==x and x>-math.huge and x<math.huge end
@@ -200,7 +200,7 @@ local function clearBoot()
 end
 local function start()
 boot.stage='Waiting for local game'
-bootMessage('Starting Aurora UI...',false)
+bootMessage('Starting Nimbus UI...',false)
 local P=game:GetService('Players')
 local R=game:GetService('RunService')
 local I=game:GetService('UserInputService')
@@ -222,8 +222,12 @@ if type(getgenv)=='function' then
 end
 local initialGui=me:WaitForChild('PlayerGui',20)
 assert(initialGui,'PlayerGui unavailable after 20 seconds')
-local previous=env.ScriptHubVDStop or env.PhantomStop
-if type(previous)=='function' then pcall(previous) end
+-- Stop each distinct legacy instance once, even if two aliases are present.
+local stopped={}
+for _,key in ipairs({'ScriptHubVDStop','PhantomStop'}) do
+    local previous=env[key]
+    if type(previous)=='function' and not stopped[previous] then stopped[previous]=true; pcall(previous,'Replaced by new instance') end
+end
 boot.stage='Initialize menu'; bootMessage('Opening local menu...',false)
 local saved=env.ScriptHubVDPrefs
 local S=normalizePrefs(saved)
@@ -231,7 +235,8 @@ local S=normalizePrefs(saved)
 -- the menu within this session does preserve the user's explicit preferences.
 clearActivePrefs(S)
 local colors={Survivor=C(0,235,95),Killer=C(255,65,85),Generator=C(95,190,255),Hook=C(255,75,85),Gate=C(255,220,0),Window=C(255,255,255),Pallet=C(255,145,25)}
-local accent=C(103,224,186)
+local accent=C(132,157,255)
+colors.Unknown=C(237,243,255)
 local worldKinds={'Generator','Hook','Gate','Window','Pallet'}
 local A={alive=true,pg=initialGui,started=os.clock(),frame=0,fps=0,ping=nil,logs={},workers={},
     uiGeneration=0,rebuilding=false,nextBuild=0,desiredVisible=true,builds=0,failures=0,revision=0,
@@ -264,8 +269,9 @@ local function log(level,tag,message)
     if level=='ERROR' then warn(('[Script Hub/%s] %s'):format(tag,entry.text)) end
 end
 local function notice(tag,message,force)
-    if not force and now()-(A.lastNotice[tag] or -math.huge)<8 then return end
-    A.lastNotice[tag]=now(); log('INFO',tag,message)
+    local key=tag..'|'..tostring(message)
+    if now()-(A.lastNotice[key] or -math.huge)<(force and 2 or 8) then return end
+    A.lastNotice[key]=now(); log('INFO',tag,message)
     if A.lib and S.diagnosticNotice then pcall(function() A.lib:Notify({Title='SCRIPT HUB | '..tag,Message=tostring(message),Duration=4}) end) end
 end
 local function guarded(tag,fn)
@@ -336,6 +342,7 @@ end
 
 -- Scheduler: one Heartbeat; independent failure counters and bounded retry.
 local function addWorker(name,interval,fn)
+    assert(not A.workers[name], 'Duplicate worker: '..name)
     A.workers[name]={name=name,interval=interval,fn=fn,due=0,runs=0,errors=0,streak=0,lastMs=0,maxMs=0,status='Waiting'}
 end
 local function runWorker(w,t)
@@ -352,27 +359,25 @@ local function runWorker(w,t)
         if w.streak==1 or w.streak%5==0 then log('ERROR',w.name,e) end
     end
 end
-local function resetWorkers()
-    for _,w in pairs(A.workers) do w.streak=0; w.due=0; w.status='Retry requested' end
-end
 
 -- Map cache: event-driven dirty queue and bounded batches; no full scan every frame.
 local Map={instance=nil,scope=nil,objects={},queue={},head=1,lastAudit=0,queued={},scanCount=0,processed=0}
 local function classify(o)
-    if not o or not o:IsA('Model') then return end
-    if o:GetAttribute('RepairProgress')~=nil then return 'Generator' end
+    if not o or not (o:IsA('Model') or o:IsA('BasePart')) then return end
     local n=norm(o.Name)
-    if n=='hook' then return 'Hook' end
-    if n:find('gate',1,true) or n:find('exitlever',1,true) then return 'Gate' end
-    if n:find('pallet',1,true) then return 'Pallet' end
-    if n:find('window',1,true) then return 'Window' end
+    if o:GetAttribute('RepairProgress')~=nil or n=='generator' or n=='generators' or n:match('^generator%d+$') or n:match('^generador%d*$') then return 'Generator' end
+    if n=='hook' or n:match('^hook%d+$') or n=='gancho' then return 'Hook' end
+    if n=='gate' or n:match('^gate%d+$') or n:find('exitgate',1,true) or n:find('exitlever',1,true) then return 'Gate' end
+    if n=='pallet' or n:match('^pallet%d+$') or n:find('pallet',1,true) then return 'Pallet' end
+    if n=='window' or n:match('^window%d+$') or n=='vaultwindow' then return 'Window' end
 end
 local function partOf(o)
     if not o or not o.Parent then return end
+    if o:IsA('BasePart') then return o end
     return o.PrimaryPart or o:FindFirstChildWhichIsA('BasePart',true)
 end
 local function queueModel(o)
-    if o and o:IsA('Model') and not Map.queued[o] then Map.queued[o]=true; Map.queue[#Map.queue+1]=o end
+    if o and (o:IsA('Model') or o:IsA('BasePart')) and not Map.queued[o] then Map.queued[o]=true; Map.queue[#Map.queue+1]=o end
 end
 local function queueAncestors(o)
     local p=o
@@ -393,9 +398,11 @@ local function mapBind(m)
     log('INFO','Map',m and 'Map connected' or 'Waiting for Map')
 end
 local function mapTick(t)
-    local m=workspace:FindFirstChild('Map')
+    local wanted=S.lever
+    for _,kind in ipairs(worldKinds) do if S[kind] then wanted=true; break end end
+    if not wanted then if Map.instance then mapBind(nil) end; return end
+    local m=workspace:FindFirstChild('Map') or workspace:FindFirstChild('CurrentMap') or workspace:FindFirstChild('ActiveMap') or workspace
     if m~=Map.instance then mapBind(m) end
-    if not m then return end
     if t-Map.lastAudit>=12 and Map.head>#Map.queue then
         Map.lastAudit=t; Map.scanCount=Map.scanCount+1
         for _,o in ipairs(m:GetDescendants()) do queueModel(o) end
@@ -420,22 +427,34 @@ local function clearOverlays() for _,o in ipairs(arrayKeys(Overlay.entries)) do 
 local function overlayFor(o,part,kind,text)
     if not o.Parent or not part.Parent then removeOverlay(o); return end
     local x=Overlay.entries[o]
-    if x and (x.h.Parent~=o or x.b.Parent~=part or x.part~=part) then removeOverlay(o); x=nil end
-    if not x then
-        -- Register each allocation before setting properties so a partial creation
-        -- can be cleaned up even if a graphics property fails.
-        x={part=part}; Overlay.entries[o]=x
-        local h=Instance.new('Highlight'); x.h=h; h.Name='SH_VD_Highlight'; h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop; h.Adornee=o; h.Parent=o
-        local b=Instance.new('BillboardGui'); x.b=b; b.Name='SH_VD_Label'; b.AlwaysOnTop=true; b.Size=UDim2.fromOffset(210,68); b.StudsOffset=Vector3.new(0,3,0); b.Adornee=part; b.Parent=part
-        local l=Instance.new('TextLabel'); x.l=l; l.BackgroundTransparency=1; l.Size=UDim2.fromScale(1,1); l.Font=Enum.Font.GothamMedium; l.TextStrokeTransparency=.25; l.TextWrapped=true; l.Parent=b
+    if x and (x.part~=part or (x.b and x.b.Parent~=A.pg) or (x.h and x.h.Parent~=o)) then removeOverlay(o); x=nil end
+    if not x then x={part=part}; Overlay.entries[o]=x end
+    local c=colors[kind] or colors.Unknown
+    -- Independent renderers. A failed Highlight does not remove a valid label.
+    if not x.h then
+        local h
+        local ok=pcall(function()
+            h=Instance.new('Highlight'); h.Name='SH_VD_Highlight'; h.Adornee=o; h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop; h.Parent=o
+        end)
+        if ok then x.h=h else destroy(h) end
     end
-    local c=colors[kind]
-    if x.color~=c then x.h.FillColor=c; x.h.OutlineColor=c; x.l.TextColor3=c; x.color=c end
-    if x.fill~=S.fill then x.h.FillTransparency=S.fill; x.fill=S.fill end
-    if x.outline~=S.outline then x.h.OutlineTransparency=S.outline; x.outline=S.outline end
-    if x.size~=S.text then x.l.TextSize=S.text; x.size=S.text end
-    if x.text~=text then x.l.Text=text; x.b.Enabled=text~=''; x.text=text end
-    x.h.Enabled=true
+    if not x.b then
+        local b,l
+        local ok=pcall(function()
+            b=Instance.new('BillboardGui'); b.Name='SH_VD_Label'; b.Adornee=part; b.AlwaysOnTop=true; b.Size=UDim2.fromOffset(220,72); b.StudsOffset=Vector3.new(0,3,0); b.Parent=A.pg
+            l=Instance.new('TextLabel'); l.BackgroundTransparency=1; l.Size=UDim2.fromScale(1,1); l.Font=Enum.Font.GothamBold; l.TextStrokeTransparency=.15; l.TextWrapped=true; l.Parent=b
+        end)
+        if ok then x.b=b; x.l=l else destroy(b) end
+    end
+    if x.h then
+        local ok=pcall(function() x.h.FillColor=c; x.h.OutlineColor=c; x.h.FillTransparency=S.fill; x.h.OutlineTransparency=S.outline; x.h.Enabled=true end)
+        if not ok then destroy(x.h); x.h=nil end
+    end
+    if x.b then
+        local ok=pcall(function() x.l.TextColor3=c; x.l.TextSize=S.text; x.l.Text=text~='' and text or kind; x.b.Enabled=true end)
+        if not ok then destroy(x.b); x.b=nil; x.l=nil end
+    end
+    if not x.h and not x.b then Overlay.entries[o]=nil end
 end
 local function espOrigin()
     local r=root(me)
@@ -457,8 +476,11 @@ local function repairText(o)
     return (' %.1f raw'):format(n)
 end
 local function espTick()
+    local enabled=S.Survivor or S.Killer
+    for _,kind in ipairs(worldKinds) do enabled=enabled or S[kind] end
+    if not enabled then if next(Overlay.entries) then clearOverlays() end; return 'Off' end
     local origin=espOrigin()
-    if not origin then clearOverlays(); return 'Waiting for reference position' end
+    if not origin then return 'Waiting for reference position' end
     local function markerDistance(p) return (origin-p.Position).Magnitude end
     local list={}; local seen={}; local known,unknown=0,0
     local function candidate(o,p,k,t,d,priority)
@@ -467,9 +489,11 @@ local function espTick()
     for _,pl in ipairs(P:GetPlayers()) do
         local k=role(pl); local ch=pl.Character; local p=root(pl)
         if pl~=me and ch and p then if k then known=known+1 else unknown=unknown+1 end end
-        if pl~=me and ch and p and k and S[k] then
+        if pl~=me and ch and p and ((k and S[k]) or (not k and S.Survivor and S.Killer)) then
+            k=k or 'Unknown'
             local d=markerDistance(p); local lines={}
             if S.names then lines[#lines+1]=pl.DisplayName end
+            if k=='Unknown' then lines[#lines+1]='Unknown role' end
             if S.dist then lines[#lines+1]=('%d studs'):format(math.floor(d)) end
             if S.items and k=='Survivor' then local v=itemList(pl); if v~='' then lines[#lines+1]=v end end
             if S.health then local h=hum(pl); if h then lines[#lines+1]=('HP %.0f / %.0f'):format(h.Health,h.MaxHealth) end end
@@ -478,7 +502,9 @@ local function espTick()
     end
     for o,k in pairs(Map.objects) do
         if S[k] and o.Parent then
-            local p=partOf(o)
+            local parent=o.Parent; local duplicate=false
+            while parent and parent~=Map.instance do if Map.objects[parent]==k then duplicate=true; break end; parent=parent.Parent end
+            local p=not duplicate and partOf(o)
             if p then
                 local d=markerDistance(p); local text=k
                 if k=='Generator' and S.repair then text=text..repairText(o) end
@@ -730,6 +756,7 @@ do
         if #found==1 then M.button=found[1]; return found[1] end
     end
     function M:arm()
+        if now()<self.armedUntil then return end
         self.armedUntil=now()+15; self.status='Minimize menu and tap the dagger button within 15s (manual use)'
         notice('Parry calibration',self.status,true)
     end
@@ -1071,12 +1098,12 @@ local function buildDock()
     A.bannerSub=line('',68,16,11,C(195,172,198),false)
 end
 
--- Aurora UI 1.0: local, independent component implementation. No HTTP or animation service.
+-- Nimbus UI 1.0: local layout inspired by WindUI; not the upstream WindUI library. No HTTP or animation service.
 local function loadLibrary()
     if A.lib then return A.lib end
-    boot.stage='Initialize Aurora UI'
+    boot.stage='Initialize Nimbus UI'
     local lib={requested=1}
-    local P={base=C(14,20,25),nav=C(20,29,35),panel=C(25,37,44),card=C(34,48,56),text=C(242,248,246),sub=C(177,195,197),line=C(68,91,99),on=C(22,112,89)}
+    local P={base=C(19,20,27),nav=C(25,26,35),panel=C(28,30,40),card=C(39,41,54),text=C(248,249,255),sub=C(183,188,209),line=C(71,77,102),on=C(81,105,204)}
     local function block(parent,x,y,w,h,color)
         return make('Frame',{Position=UDim2.new(0,x,0,y),Size=w or UDim2.new(1,0,0,h),BackgroundColor3=color or P.panel,BorderSizePixel=0},parent)
     end
@@ -1099,6 +1126,8 @@ local function loadLibrary()
         local ok,err=pcall(function()
             gui=make('ScreenGui',{Name='SH_VD_Native',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil); w.Gui=gui
             local main=block(gui,0,0,UDim2.fromOffset(680,460),460,P.base); main.Name='Main'; main.AnchorPoint=Vector2.new(.5,.5); main.Position=UDim2.fromScale(.5,.5); main.ClipsDescendants=true; rounded(main,16); w.Main=main
+            pcall(function() make('UIStroke',{Color=P.line,Thickness=1,Transparency=.25},main) end)
+            pcall(function() make('UIGradient',{Color=ColorSequence.new(C(255,255,255),C(202,211,240)),Rotation=100},main) end)
             local scale=make('UIScale',{Scale=1},main)
             local top=block(main,0,0,UDim2.new(1,0,0,62),62,P.nav)
             local logo=btn(top,'SH',12,10,UDim2.fromOffset(42,42),42,accent); logo.Active=false; logo.AutoButtonColor=false; logo.TextColor3=P.base; logo.TextSize=17
@@ -1167,8 +1196,9 @@ local function loadLibrary()
                     function sec:CreateToggle(o3)
                         local r=row(49); local b2=btn(r,'',0,0,UDim2.fromScale(1,1),49); b2.AutoButtonColor=false
                         txt(b2,o3.Name,9,0,UDim2.new(1,-77,0,49),49,13,P.text,true)
-                        local state=txt(b2,'OFF',0,8,UDim2.fromOffset(57,33),33,12,P.sub,true); state.Position=UDim2.new(1,-65,0,8); state.Active=false; state.BackgroundTransparency=0; state.TextXAlignment=Enum.TextXAlignment.Center; rounded(state,8)
-                        local val; local function set(v) val=not not v; state.Text=val and 'ON' or 'OFF'; state.BackgroundColor3=val and P.on or P.nav; state.TextColor3=val and C(174,255,222) or P.sub end
+                        local state=block(b2,0,13,UDim2.fromOffset(48,24),24,P.nav); state.Position=UDim2.new(1,-58,0,13); rounded(state,12); state.Active=false
+                        local knob=block(state,3,3,UDim2.fromOffset(18,18),18,C(245,247,255)); rounded(knob,9); knob.Active=false
+                        local val; local function set(v) val=not not v; state.BackgroundColor3=val and P.on or P.nav; knob.Position=UDim2.fromOffset(val and 27 or 3,3) end
                         local function click() set(not val); o3.Callback(val) end
                         set(o3.CurrentValue); scope:connect(b2.Activated,click); return {Set=function(_,v) set(v) end}
                     end
@@ -1213,7 +1243,7 @@ local function buildWindow()
     closeWindow(); local generation=A.uiGeneration; local lib=loadLibrary()
     assert(A.alive and A.uiGeneration==generation,'Menu build cancelled by lifecycle change')
     boot.stage='Create native window'
-    local w=lib:CreateWindow({Name='SCRIPT HUB | AURORA',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.4'})
+    local w=lib:CreateWindow({Name='SCRIPT HUB | NIMBUS',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.5'})
     assert(w,'Native menu returned no window')
     if not A.alive or A.uiGeneration~=generation then pcall(function() w:Destroy() end); error('Menu build cancelled by lifecycle change') end
     A.window=w
@@ -1259,13 +1289,13 @@ local function buildWindow()
     local home=tab('Home','home'); local player=tab('Player','person'); local esp=tab('ESP','eye'); local survivor=tab('Survivor','shield'); local killer=tab('Killer','sword'); local world=tab('World','target'); local misc=tab('Misc','sparkles'); local settings=tab('Settings','settings')
     local s=section(home,'Profile')
     info(s,'Local profile',maskName(me.DisplayName)..' | @'..maskName(me.Name))
-    info(s,'Script Hub','Aurora Edition V'..VERSION..' | Owner: CEN | Violence District')
+    info(s,'Script Hub','Nimbus Edition V'..VERSION..' | Owner: CEN | Violence District')
     s=section(home,'Performance'); info(s,'LIVE / FPS & PING','Collecting local metrics...','performance'); info(s,'Session','Starting...','session')
     s=section(home,'Discord'); info(s,'Script Hub Community',INVITE); action(s,'Discord invite',function() notice('Discord',INVITE,true) end)
     s=section(player,'Movement'); info(s,'Speed Boost','Unavailable. Speed monitor does not modify WalkSpeed.'); info(s,'Speed Monitor','Waiting...','speed'); toggle(s,'Noclip (local test)','noclip'); info(s,'God Mode','Unavailable: no server-authorized damage API verified.')
     s=section(player,'Utilities'); toggle(s,'Anti AFK','idle'); toggle(s,'Mask own name in HUD','privacy')
     s=section(esp,'ESP settings'); slider(s,'Fill transparency','fill',.05); slider(s,'Outline transparency','outline',.05); slider(s,'Text size','text'); slider(s,'Maximum distance','espRange',5); slider(s,'Overlay budget','espLimit'); slider(s,'Refresh interval','espInterval',.02)
-    s=section(esp,'Players'); toggle(s,'Survivor ESP','Survivor'); toggle(s,'Killer ESP','Killer'); toggle(s,'Nametags','names'); toggle(s,'Distance ESP','dist'); toggle(s,'Survivor items','items'); toggle(s,'Health display','health'); picker(s,'Survivor'); picker(s,'Killer')
+    s=section(esp,'Players'); toggle(s,'Survivor ESP','Survivor'); toggle(s,'Killer ESP','Killer'); info(s,'Role recognition','With both enabled, players with unknown roles are marked in white; no role is guessed.'); toggle(s,'Nametags','names'); toggle(s,'Distance ESP','dist'); toggle(s,'Survivor items','items'); toggle(s,'Health display','health'); picker(s,'Survivor'); picker(s,'Killer')
     s=section(survivor,'Survivor Main'); toggle(s,'Auto Lever (nearby prompts)','lever'); toggle(s,'Auto Skill Check (experimental)','skill'); info(s,'Skill status','Waiting...','skill'); info(s,'Lever status','Waiting...','lever')
     s=section(survivor,'Calibration'); slider(s,'Target angle offset','offset'); slider(s,'Target zone width','width'); slider(s,'Input retry','skillRetry',.05); slider(s,'Input cooldown','skillCooldown',.01); slider(s,'Lever range','leverRange'); slider(s,'Lever interval','leverInterval',.1); action(s,'Reset skill check tracking',function() resetSkill('Manual reset') end)
     s=section(survivor,'Auto Parry | Experimental'); toggle(s,'Auto Parry (dagger / touch)','parry'); info(s,'Parry status','Off','parry'); slider(s,'Parry distance','parryRange'); slider(s,'Parry cooldown (s)','parryCooldown'); action(s,'Calibrate dagger button',function() A.parry:arm() end)
@@ -1281,7 +1311,7 @@ local function buildWindow()
     s=section(misc,'Notifications'); toggle(s,'Lobby killer announcement','killerNotify'); info(s,'Killer ability notify','Unavailable: no verified ability signal.')
     s=section(misc,'Hitbox'); toggle(s,'Hitbox (Killer Only)','hitKiller'); toggle(s,'Hitbox (All Players)','hitAll'); toggle(s,'Visual-only mode (recommended)','hitVisual'); slider(s,'Hitbox size','hitSize'); slider(s,'Hitbox transparency','hitAlpha',.05); info(s,'Hitbox status','Waiting...','hitbox'); info(s,'Local test','Visual mode does not change the actual hitbox. Nonvisual mode changes only local properties, which may be ignored by the server.')
     s=section(misc,'Unavailable'); for _,n in ipairs({'Select Player to Fling','Fling Selected Player','Auto Fling Killer','Stop All Fling'}) do info(s,n,'Unavailable: not implemented.') end
-    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','Use − to minimize and SH to reopen. Stop and unload removes everything. If the menu is removed unexpectedly, all features stop.'); action(s,'Center menu',function() showWindow(); if w.Center then w:Center() end end); action(s,'Recover menu',function() showWindow(); if w.Center then w:Center() end; resetWorkers() end); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
+    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','Use − to minimize and SH to reopen. Stop and unload removes everything. If the menu is removed unexpectedly, all features stop.'); action(s,'Center menu',function() showWindow(); if w.Center then w:Center() end end); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
     guarded('Menu accent picker',function() s:CreateColorPicker({Name='Menu accent',Default=accent,Callback=function(v) if isCurrent() and typeof(v)=='Color3' then accent=v; guarded('Accent',function() w:SetAccent(v) end) end end}) end)
     action(s,'Stop and unload',function() if env.ScriptHubVDStop then env.ScriptHubVDStop() end end)
     if w.SetAccent then pcall(function() w:SetAccent(accent) end) end
@@ -1378,8 +1408,9 @@ unload=function(reason)
     if env.PhantomStop==unload then env.PhantomStop=nil end
     print('[Script Hub] Unloaded | '..tostring(reason or 'Manual unload'))
 end
-env.ScriptHubVDStop=unload; env.PhantomStop=unload; boot.cleanup=unload
+env.ScriptHubVDStop=unload; boot.cleanup=unload
 boot.stage='Remove old windows'
+for _,child in ipairs(initialGui:GetChildren()) do if child.Name=='SH_VD_Label' then destroy(child) end end
 for _,name in ipairs({'PhantomFloating','PhantomBootError','EclipseUIWarning','SH_VD_Dock','SH_VD_Notifications','SH_VD_Native'}) do destroy(initialGui:FindFirstChild(name)) end
 requestBuild(now())
 if not A.alive or not A.uiReady then return end
