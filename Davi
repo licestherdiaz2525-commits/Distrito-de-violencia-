@@ -1,4 +1,4 @@
--- Script Hub | Eclipse Edition | Violence District V8.2 | Eclipse UI; isolated startup; no HTTP startup
+-- Script Hub | Aurora Edition | Violence District V8.4 | Aurora UI; isolated startup; no HTTP startup
 -- Owner: CEN | Script Hub Development Team
 -- Rebuild of V5.2.4. Use only in an experience you own or are authorized to test.
 -- Client-side observations and tests; server acceptance is not established.
@@ -6,7 +6,7 @@
 -- No anti-cheat bypass, hidden remote discovery, or automatic external messages.
 -- Optional local features default OFF. The speed monitor is read-only.
 
-local VERSION = '8.2.0'
+local VERSION = '8.4.0'
 local INVITE = 'https://discord.gg/qJPGNJdze'
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function finite(x) return type(x)=='number' and x==x and x>-math.huge and x<math.huge end
@@ -200,7 +200,7 @@ local function clearBoot()
 end
 local function start()
 boot.stage='Waiting for local game'
-bootMessage('Starting Eclipse UI...',false)
+bootMessage('Starting Aurora UI...',false)
 local P=game:GetService('Players')
 local R=game:GetService('RunService')
 local I=game:GetService('UserInputService')
@@ -231,7 +231,7 @@ local S=normalizePrefs(saved)
 -- the menu within this session does preserve the user's explicit preferences.
 clearActivePrefs(S)
 local colors={Survivor=C(0,235,95),Killer=C(255,65,85),Generator=C(95,190,255),Hook=C(255,75,85),Gate=C(255,220,0),Window=C(255,255,255),Pallet=C(255,145,25)}
-local accent=C(123,197,255)
+local accent=C(103,224,186)
 local worldKinds={'Generator','Hook','Gate','Window','Pallet'}
 local A={alive=true,pg=initialGui,started=os.clock(),frame=0,fps=0,ping=nil,logs={},workers={},
     uiGeneration=0,rebuilding=false,nextBuild=0,desiredVisible=true,builds=0,failures=0,revision=0,
@@ -1016,7 +1016,7 @@ local function menuLossReason(t)
     local attached=windowAvailable() and me:FindFirstChildOfClass('PlayerGui')==A.pg
     if not attached then return 'Menu or PlayerGui removed' end
     local masked=Input.pending and Input.pending.mask==w.Main
-    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,not not w.Floating,not not masked)
+    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,not not (w.Floating and w.Pill and w.Pill.Parent==w.Gui and w.Pill.Visible),not not masked)
     if reason=='Menu hidden without restore control' then
         A.hiddenSince=A.hiddenSince or t
         if t-A.hiddenSince<0.5 then return nil end
@@ -1071,176 +1071,126 @@ local function buildDock()
     A.bannerSub=line('',68,16,11,C(195,172,198),false)
 end
 
--- Eclipse UI 1.0: self-contained component library using Roblox GUI instances.
+-- Aurora UI 1.0: local, independent component implementation. No HTTP or animation service.
 local function loadLibrary()
     if A.lib then return A.lib end
-    boot.stage='Initialize Eclipse UI'
-    local lib={}
-    local T; pcall(function() T=game:GetService('TweenService') end)
-    local palette={bg=C(13,17,29),panel=C(23,30,47),control=C(33,43,62),ink=C(242,247,255),muted=C(171,187,211),border=C(61,75,103),green=C(75,232,179)}
-    local function frame(parent,props) props.BorderSizePixel=0; return make('Frame',props,parent) end
-    local function label(parent,text,height,bold)
-        return make('TextLabel',{BackgroundTransparency=1,Size=UDim2.new(1,0,0,height),Text=tostring(text),TextColor3=palette.ink,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=13,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left},parent)
+    boot.stage='Initialize Aurora UI'
+    local lib={requested=1}
+    local P={base=C(14,20,25),nav=C(20,29,35),panel=C(25,37,44),card=C(34,48,56),text=C(242,248,246),sub=C(177,195,197),line=C(68,91,99),on=C(22,112,89)}
+    local function block(parent,x,y,w,h,color)
+        return make('Frame',{Position=UDim2.new(0,x,0,y),Size=w or UDim2.new(1,0,0,h),BackgroundColor3=color or P.panel,BorderSizePixel=0},parent)
     end
-    local function stroke(o,color)
-        local edge=make('UIStroke',{Color=color or palette.border,Thickness=1,Transparency=.35},o); pcall(function() edge.ApplyStrokeMode=Enum.ApplyStrokeMode.Border end); return edge
+    local function txt(parent,value,x,y,w,h,size,color,bold)
+        return make('TextLabel',{Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,-x,0,h),BackgroundTransparency=1,Text=tostring(value or ''),TextColor3=color or P.text,TextSize=size or 13,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextXAlignment=Enum.TextXAlignment.Left,TextWrapped=true},parent)
     end
-    local function button(parent,text,size)
-        local b=make('TextButton',{Size=size or UDim2.new(1,0,0,44),BorderSizePixel=0,BackgroundColor3=palette.control,TextColor3=palette.ink,Text=tostring(text),TextSize=13,Font=Enum.Font.GothamMedium,TextWrapped=true,AutoButtonColor=true},parent); rounded(b,9); return b
+    local function btn(parent,value,x,y,w,h,color)
+        local b=make('TextButton',{Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,-x,0,h),BackgroundColor3=color or P.card,BorderSizePixel=0,Text=tostring(value),TextColor3=P.text,TextSize=13,Font=Enum.Font.GothamMedium,TextWrapped=true,AutoButtonColor=true},parent)
+        rounded(b,8); return b
     end
-    local function list(parent,pad)
-        return make('UIListLayout',{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,pad or 6)},parent)
-    end
-    local function pad(parent,x,y)
-        make('UIPadding',{PaddingTop=UDim.new(0,y),PaddingBottom=UDim.new(0,y),PaddingLeft=UDim.new(0,x),PaddingRight=UDim.new(0,x)},parent)
-    end
-    local function animate(o,props)
-        local ok=pcall(function() T:Create(o,TweenInfo.new(.18,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play() end)
-        if not ok then for k,v in pairs(props) do o[k]=v end end
+    local function scroll(parent,x,y,w,h,name)
+        return make('ScrollingFrame',{Name=name or 'Scroll',Position=UDim2.fromOffset(x,y),Size=w or UDim2.new(1,0,0,h),BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y},parent)
     end
     function lib:Notify(o)
         pcall(function() game:GetService('StarterGui'):SetCore('SendNotification',{Title=o.Title,Text=o.Message,Duration=o.Duration or 4}) end)
     end
-    function lib:SetUIScale(value)
-        self.requested=clamp(value,.6,1.4)
-        if self.resize then self.resize() end
-    end
+    function lib:SetUIScale(v) self.requested=clamp(v,.6,1.4); if self.resize then self.resize() end end
     function lib:CreateWindow(opts)
-        local w={Floating=false}
-        local gui=make('ScreenGui',{Name='SH_VD_Native',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil)
-        w.Gui=gui
-        local scope=Scope.new()
+        local scope=Scope.new(); local w={Floating=false}; local gui
         local ok,err=pcall(function()
-            local main=frame(gui,{Name='Main',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(740,520),BackgroundColor3=palette.bg,ClipsDescendants=true}); w.Main=main; rounded(main,19); stroke(main,C(112,135,180))
-            self.scale=make('UIScale',{Scale=1},main)
-            local title,sub,badge
+            gui=make('ScreenGui',{Name='SH_VD_Native',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},nil); w.Gui=gui
+            local main=block(gui,0,0,UDim2.fromOffset(680,460),460,P.base); main.Name='Main'; main.AnchorPoint=Vector2.new(.5,.5); main.Position=UDim2.fromScale(.5,.5); main.ClipsDescendants=true; rounded(main,16); w.Main=main
+            local scale=make('UIScale',{Scale=1},main)
+            local top=block(main,0,0,UDim2.new(1,0,0,62),62,P.nav)
+            local logo=btn(top,'SH',12,10,UDim2.fromOffset(42,42),42,accent); logo.Active=false; logo.AutoButtonColor=false; logo.TextColor3=P.base; logo.TextSize=17
+            local head=txt(top,'SCRIPT HUB',65,8,UDim2.new(1,-123,0,25),25,19,P.text,true)
+            txt(top,'VIOLENCE DISTRICT / V'..VERSION,65,33,UDim2.new(1,-123,0,18),18,10,P.sub,false)
+            local min=btn(top,'−',0,10,UDim2.fromOffset(42,42),42,P.card); min.Name='MinimizeMenu'; min.Position=UDim2.new(1,-53,0,10); min.TextSize=24
+            local rule=block(main,0,62,UDim2.new(1,0,0,2),2,accent)
+            local nav=block(main,0,64,UDim2.new(0,134,1,-64),0,P.nav)
+            txt(nav,'MENU',10,4,UDim2.new(1,-20,0,22),22,10,P.sub,true)
+            local navList=scroll(nav,6,28,UDim2.new(1,-12,1,-40),0,'Navigation')
+            local host=block(main,146,76,UDim2.new(1,-158,1,-88),0,P.base)
+            local pill=btn(gui,'SH',0,0,UDim2.fromOffset(58,48),48,accent); pill.Name='RestoreMenu'; pill.AnchorPoint=Vector2.new(1,.5); pill.Position=UDim2.new(1,-12,.5,0); pill.Visible=false; pill.TextColor3=P.base; pill.TextSize=19; w.Pill=pill
+            local tabs={}; local selected; local accentItems={{logo,'BackgroundColor3'},{rule,'BackgroundColor3'},{pill,'BackgroundColor3'}}
+            local function tint(obj,prop) accentItems[#accentItems+1]={obj,prop} end
+            local function select(entry)
+                selected=entry
+                for _,t in ipairs(tabs) do t.page.Visible=t==entry; t.button.BackgroundColor3=t==entry and accent or P.card; t.button.TextColor3=t==entry and P.base or P.text end
+            end
             local function resize()
-                if not gui.Parent then return end
-                local size=gui.AbsoluteSize
-                if size.X<=0 or size.Y<=0 then return end
-                local fit=math.min(1.4,size.X*.96/330,size.Y*.94/290)
-                local scale=math.max(.1,math.min(fit,self.requested or 1))
-                local width=math.min(740,math.floor(size.X*.96/scale))
-                local height=math.min(520,math.floor(size.Y*.94/scale))
-                main.Size=UDim2.fromOffset(width,height); self.scale.Scale=scale
-                if title then
-                    local narrow=width<490
-                    badge.Visible=not narrow
-                    title.Text=narrow and 'SCRIPT HUB' or 'SCRIPT HUB  /  ECLIPSE'
-                    title.Size=UDim2.new(1,narrow and -125 or -230,0,27)
-                    sub.Size=UDim2.new(1,narrow and -125 or -230,0,20)
-                    title.TextSize=narrow and 17 or 21
-                    sub.TextSize=narrow and 10 or 12
-                end
+                local s=gui.AbsoluteSize; if not s or s.X<=0 or s.Y<=0 then return end
+                local k=math.min(lib.requested, s.X*.96/320, s.Y*.94/270)
+                k=math.max(.1,k); scale.Scale=k
+                local width=math.min(720,math.floor(s.X*.96/k)); local height=math.min(510,math.floor(s.Y*.94/k)); main.Size=UDim2.fromOffset(width,height)
+                local nw=width<480 and 93 or 134; nav.Size=UDim2.new(0,nw,1,-64); host.Position=UDim2.fromOffset(nw+10,76); host.Size=UDim2.new(1,-nw-20,1,-88); head.TextSize=width<400 and 15 or 19
             end
-            self.resize=resize
-            pcall(function() scope:connect(gui:GetPropertyChangedSignal('AbsoluteSize'),function() pcall(resize) end) end)
-            local header=frame(main,{Size=UDim2.new(1,0,0,76),BackgroundColor3=palette.panel})
-            pcall(function() make('UIGradient',{Color=ColorSequence.new(C(39,47,78),C(22,30,48)),Rotation=15},header) end)
-            local mark=frame(header,{Position=UDim2.fromOffset(15,16),Size=UDim2.fromOffset(44,44),BackgroundColor3=accent}); rounded(mark,12)
-            local logo=label(mark,'SH',44,true); logo.TextXAlignment=Enum.TextXAlignment.Center; logo.TextSize=19; logo.TextColor3=C(15,19,31)
-            title=label(header,'SCRIPT HUB  /  ECLIPSE',27,true); title.Position=UDim2.fromOffset(70,12); title.Size=UDim2.new(1,-230,0,27); title.TextSize=21
-            sub=label(header,'VIOLENCE DISTRICT  •  V'..VERSION,20,false); sub.Position=UDim2.fromOffset(71,39); sub.Size=UDim2.new(1,-230,0,20); sub.TextColor3=palette.muted; sub.TextSize=12
-            badge=label(header,'LOCAL UI',22,true); badge.Position=UDim2.new(1,-148,0,27); badge.Size=UDim2.fromOffset(82,22); badge.TextColor3=palette.green; badge.TextSize=11; badge.TextXAlignment=Enum.TextXAlignment.Center
-            local close=button(header,'×',UDim2.fromOffset(40,40)); close.Position=UDim2.new(1,-51,0,18); close.TextSize=25; scope:connect(close.Activated,function() if A.uiReady then unload('Closed by user') else gui:Destroy() end end)
-            local accentLine=frame(main,{Position=UDim2.fromOffset(0,76),Size=UDim2.new(1,0,0,2),BackgroundColor3=accent})
-            local tabs=make('ScrollingFrame',{Position=UDim2.fromOffset(12,88),Size=UDim2.new(1,-24,0,49),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,ScrollBarImageColor3=accent,ScrollingDirection=Enum.ScrollingDirection.X,AutomaticCanvasSize=Enum.AutomaticSize.X,CanvasSize=UDim2.fromOffset(0,0)},main)
-            local tl=list(tabs,7); tl.FillDirection=Enum.FillDirection.Horizontal
-            local pages=frame(main,{BackgroundTransparency=1,Position=UDim2.fromOffset(14,150),Size=UDim2.new(1,-28,1,-180)})
-            local footer=label(main,'ECLIPSE UI  /  LOCAL COMPONENTS',18,false); footer.Position=UDim2.new(0,15,1,-24); footer.Size=UDim2.new(1,-30,0,18); footer.TextColor3=palette.muted; footer.TextSize=10
-            local entries={}; local selected; local accents={}
-            local function paintAccent(o,property) accents[#accents+1]={o,property} end
-            paintAccent(mark,'BackgroundColor3'); paintAccent(accentLine,'BackgroundColor3'); paintAccent(tabs,'ScrollBarImageColor3')
-            local function select(tab,animated)
-                selected=tab
-                for _,entry in ipairs(entries) do
-                    entry.page.Visible=entry==tab
-                    entry.button.BackgroundColor3=entry==tab and accent or palette.control
-                    entry.button.TextColor3=entry==tab and C(13,17,29) or palette.ink
-                end
-                if animated then tab.page.Position=UDim2.fromOffset(7,0); animate(tab.page,{Position=UDim2.fromOffset(0,0)}) end
-            end
-            function w:SetAccent(v)
-                accent=v; for _,p in ipairs(accents) do if p[1].Parent then p[1][p[2]]=v end end
-                if selected then select(selected,false) end
-            end
+            lib.resize=resize
+            function w:SetAccent(v) accent=v; for _,a in ipairs(accentItems) do if a[1].Parent then a[1][a[2]]=v end end; if selected then select(selected) end end
             function w:Center() main.Position=UDim2.fromScale(.5,.5) end
-            function w:SetVisible(v) gui.Enabled=v; main.Visible=v end
-            function w:Destroy() scope:close(); lib.resize=nil; lib.scale=nil; gui:Destroy() end
-            function w:CreateTab(t)
-                local page=make('ScrollingFrame',{Name=t.Name,Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=accent,ScrollingDirection=Enum.ScrollingDirection.Y,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,Visible=false},pages)
-                paintAccent(page,'ScrollBarImageColor3'); list(page,10); make('UIPadding',{PaddingRight=UDim.new(0,9),PaddingBottom=UDim.new(0,10)},page)
-                local b=button(tabs,t.Name,UDim2.fromOffset(88,42)); local entry={page=page,button=b}; entries[#entries+1]=entry; b.LayoutOrder=#entries
-                scope:connect(b.Activated,function() select(entry,true) end); if not selected then select(entry,false) end
-                local tab={}
-                function tab:CreateSection(s)
-                    local panel=frame(page,{BackgroundColor3=palette.panel,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}); rounded(panel,12); stroke(panel); list(panel,8); pad(panel,12,12); panel.LayoutOrder=#page:GetChildren()
-                    local h=label(panel,s.Name,26,true); h.TextColor3=accent; h.TextSize=16; paintAccent(h,'TextColor3'); h.LayoutOrder=0
-                    local order=0
-                    local function ordered(o) order=order+1; o.LayoutOrder=order; return o end
+            function w:SetVisible(v)
+                A.revision=A.revision+1; A.desiredVisible=not not v; gui.Enabled=true
+                if v then main.Visible=true; self.Floating=false; pill.Visible=false else pill.Visible=true; self.Floating=true; main.Visible=false end
+            end
+            function w:RestoreFromPill() self:SetVisible(true) end
+            function w:Destroy() scope:close(); lib.resize=nil; destroy(gui) end
+            scope:connect(min.Activated,function() if A.alive and A.uiReady and A.window==w then w:SetVisible(false) end end)
+            scope:connect(pill.Activated,function() if A.alive and A.uiReady and A.window==w then w:SetVisible(true) end end)
+            pcall(function() scope:connect(gui:GetPropertyChangedSignal('AbsoluteSize'),resize) end)
+            function w:CreateTab(o)
+                local n=#tabs+1; local b=btn(navList,o.Name,0,(n-1)*46,UDim2.new(1,-4,0,40),40); b.Name='Tab_'..o.Name; navList.CanvasSize=UDim2.fromOffset(0,n*46)
+                local page=scroll(host,0,0,UDim2.fromScale(1,1),0,o.Name); page.Visible=false
+                local entry={page=page,button=b}; tabs[n]=entry; scope:connect(b.Activated,function() select(entry) end); if not selected then select(entry) end
+                local sections={}; local tab={}
+                local function relayout()
+                    local y=0; for _,s in ipairs(sections) do s.frame.Position=UDim2.fromOffset(0,y); s.frame.Size=UDim2.new(1,-8,0,s.height); y=y+s.height+10 end; page.CanvasSize=UDim2.fromOffset(0,y)
+                end
+                function tab:CreateSection(o2)
+                    local panel=block(page,0,0,UDim2.new(1,-8,0,40),40,P.panel); rounded(panel,11)
+                    local h=txt(panel,o2.Name,10,5,UDim2.new(1,-20,0,27),27,15,accent,true); tint(h,'TextColor3')
+                    local data={frame=panel,height=40,rows={}}; sections[#sections+1]=data; relayout()
                     local sec={}
-                    function sec:CreateTextDisplay(o)
-                        local card=ordered(frame(panel,{BackgroundColor3=palette.bg,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})); rounded(card,9); list(card,4); pad(card,10,8)
-                        local a=label(card,o.Title,20,true); a.LayoutOrder=1
-                        local body=label(card,o.Content,0,false); body.AutomaticSize=Enum.AutomaticSize.Y; body.TextColor3=palette.muted; body.LayoutOrder=2
-                        return {Set=function(_,v) body.Text=tostring(v) end}
+                    local function reflowRows()
+                        local y=40; for _,r in ipairs(data.rows) do r.obj.Position=UDim2.fromOffset(8,y); r.obj.Size=UDim2.new(1,-16,0,r.height); y=y+r.height+8 end; data.height=y; relayout()
                     end
-                    function sec:CreateButton(o)
-                        local b=ordered(button(panel,o.Name..'  ›')); stroke(b); scope:connect(b.Activated,function() o.Callback() end); return b
+                    local function row(height)
+                        local obj=block(panel,8,data.height,UDim2.new(1,-16,0,height),height,P.card); rounded(obj,8); local item={obj=obj,height=height}; data.rows[#data.rows+1]=item; data.height=data.height+height+8; relayout(); return obj,item
                     end
-                    function sec:CreateToggle(o)
-                        local value=not not o.CurrentValue; local b=ordered(button(panel,'')); b.AutoButtonColor=false
-                        local text=label(b,o.Name,44,true); text.Position=UDim2.fromOffset(12,0); text.Size=UDim2.new(1,-105,0,44)
-                        local state=label(b,'',44,true); state.Position=UDim2.new(1,-86,0,0); state.Size=UDim2.fromOffset(30,44); state.TextSize=10
-                        local track=frame(b,{Position=UDim2.new(1,-48,.5,-11),Size=UDim2.fromOffset(38,22),BackgroundColor3=palette.border}); rounded(track,11)
-                        local knob=frame(track,{Position=UDim2.fromOffset(3,3),Size=UDim2.fromOffset(16,16),BackgroundColor3=palette.ink}); rounded(knob,8)
-                        local function set(v,smooth)
-                            value=not not v; state.Text=value and 'ON' or 'OFF'; state.TextColor3=value and palette.green or palette.muted
-                            local p={Position=UDim2.fromOffset(value and 19 or 3,3)}; local c={BackgroundColor3=value and C(35,155,115) or palette.border}
-                            if smooth then animate(knob,p); animate(track,c) else knob.Position=p.Position; track.BackgroundColor3=c.BackgroundColor3 end
-                        end
-                        set(value,false); scope:connect(b.Activated,function() set(not value,true); o.Callback(value) end); return {Set=function(_,v) set(v,false) end}
+                    local function labelRow(r,name,height) return txt(r,name,10,0,UDim2.new(1,-20,0,height),height,13,P.text,true) end
+                    function sec:CreateTextDisplay(o3)
+                        local function bodyHeight(v) return math.max(52,math.min(176,20+math.ceil(#tostring(v)/28)*16)) end
+                        local bh=bodyHeight(o3.Content); local r,item=row(28+bh); labelRow(r,o3.Title,28); local body=txt(r,o3.Content,10,28,UDim2.new(1,-20,0,bh),bh,12,P.sub,false); body.TextYAlignment=Enum.TextYAlignment.Top
+                        return {Set=function(_,v) body.Text=tostring(v); local nextHeight=bodyHeight(v); if nextHeight~=bh then bh=nextHeight; body.Size=UDim2.new(1,-20,0,bh); item.height=28+bh; reflowRows() end end}
                     end
-                    function sec:CreateSlider(o)
-                        local low,high=o.Range[1],o.Range[2]; local step=o.Increment or 1; local value=clamp(o.CurrentValue,low,high)
-                        local row=ordered(frame(panel,{Size=UDim2.new(1,0,0,84),BackgroundColor3=palette.control})); rounded(row,9)
-                        local text=label(row,o.Name,24,true); text.Position=UDim2.fromOffset(10,4); text.Size=UDim2.new(1,-100,0,24)
-                        local box=make('TextBox',{Position=UDim2.new(1,-76,0,5),Size=UDim2.fromOffset(66,24),BackgroundColor3=palette.bg,BorderSizePixel=0,TextColor3=palette.ink,TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false},row); rounded(box,6)
-                        local minus=button(row,'−',UDim2.fromOffset(44,42)); minus.Position=UDim2.fromOffset(7,35); minus.TextSize=21; minus.BackgroundColor3=palette.bg
-                        local plus=button(row,'+',UDim2.fromOffset(44,42)); plus.Position=UDim2.new(1,-51,0,35); plus.TextSize=21; plus.BackgroundColor3=palette.bg
-                        local rail=button(row,'',UDim2.new(1,-118,0,42)); rail.Position=UDim2.fromOffset(59,35); rail.BackgroundTransparency=1; rail.AutoButtonColor=false
-                        local line=frame(rail,{Position=UDim2.new(0,0,.5,-3),Size=UDim2.new(1,0,0,6),BackgroundColor3=palette.bg}); rounded(line,3)
-                        local fill=frame(line,{Size=UDim2.fromScale(0,1),BackgroundColor3=accent}); rounded(fill,3); paintAccent(fill,'BackgroundColor3')
-                        local dot=frame(line,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(0,.5),Size=UDim2.fromOffset(16,16),BackgroundColor3=palette.ink}); rounded(dot,8)
-                        local function set(v)
-                            local n=tonumber(v); if not finite(n) then n=value end
-                            value=clamp(n,low,high); box.Text=('%g'):format(value); local p=(value-low)/(high-low); fill.Size=UDim2.fromScale(p,1); dot.Position=UDim2.fromScale(p,.5)
-                        end
-                        local function change(v) set(v); o.Callback(value) end
-                        set(value); scope:connect(minus.Activated,function() change(value-step) end); scope:connect(plus.Activated,function() change(value+step) end); scope:connect(box.FocusLost,function() change(box.Text) end)
-                        scope:connect(rail.InputBegan,function(input)
-                            if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
-                            if rail.AbsoluteSize.X<=0 then return end
-                            local p=clamp((input.Position.X-rail.AbsolutePosition.X)/rail.AbsoluteSize.X,0,1)
-                            change(low+math.floor((p*(high-low))/step+.5)*step)
-                        end)
-                        return {Set=function(_,v) set(v) end}
+                    function sec:CreateButton(o3)
+                        local r=row(46); local b2=btn(r,o3.Name..'  >',0,0,UDim2.fromScale(1,1),46); scope:connect(b2.Activated,o3.Callback); return b2
                     end
-                    function sec:CreateInput(o)
-                        ordered(label(panel,o.Name,24,true))
-                        local b=ordered(make('TextBox',{Size=UDim2.new(1,0,0,44),BorderSizePixel=0,BackgroundColor3=palette.control,TextColor3=palette.ink,PlaceholderText=o.Placeholder or '',Text=o.CurrentValue or '',TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false},panel)); rounded(b,8); stroke(b)
-                        scope:connect(b.FocusLost,function() o.Callback(b.Text) end); return b
+                    function sec:CreateToggle(o3)
+                        local r=row(49); local b2=btn(r,'',0,0,UDim2.fromScale(1,1),49); b2.AutoButtonColor=false
+                        txt(b2,o3.Name,9,0,UDim2.new(1,-77,0,49),49,13,P.text,true)
+                        local state=txt(b2,'OFF',0,8,UDim2.fromOffset(57,33),33,12,P.sub,true); state.Position=UDim2.new(1,-65,0,8); state.Active=false; state.BackgroundTransparency=0; state.TextXAlignment=Enum.TextXAlignment.Center; rounded(state,8)
+                        local val; local function set(v) val=not not v; state.Text=val and 'ON' or 'OFF'; state.BackgroundColor3=val and P.on or P.nav; state.TextColor3=val and C(174,255,222) or P.sub end
+                        local function click() set(not val); o3.Callback(val) end
+                        set(o3.CurrentValue); scope:connect(b2.Activated,click); return {Set=function(_,v) set(v) end}
                     end
-                    function sec:CreateColorPicker(o)
-                        local card=ordered(frame(panel,{Size=UDim2.new(1,0,0,72),BackgroundColor3=palette.control})); rounded(card,9)
-                        local l=label(card,o.Name,24,true); l.Position=UDim2.fromOffset(10,3); l.Size=UDim2.new(1,-20,0,24)
-                        local swatches=make('ScrollingFrame',{Position=UDim2.fromOffset(10,31),Size=UDim2.new(1,-20,0,38),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=2,ScrollingDirection=Enum.ScrollingDirection.X,AutomaticCanvasSize=Enum.AutomaticSize.X,CanvasSize=UDim2.fromOffset(0,0)},card); local layout=list(swatches,8); layout.FillDirection=Enum.FillDirection.Horizontal
-                        local choices={o.Default,C(157,111,255),C(70,200,255),C(62,230,130),C(255,80,110),C(255,200,70),C(255,255,255)}; local outlines={}
-                        for i,col in ipairs(choices) do
-                            local b=button(swatches,'',UDim2.fromOffset(34,34)); b.BackgroundColor3=col; b.LayoutOrder=i; local edge=stroke(b,palette.ink); edge.Transparency=i==1 and 0 or .8; edge.Thickness=2; outlines[i]=edge
-                            scope:connect(b.Activated,function() for j,e in ipairs(outlines) do e.Transparency=j==i and 0 or .8 end; o.Callback(col) end)
-                        end
-                        return card
+                    function sec:CreateSlider(o3)
+                        local lo,hi=o3.Range[1],o3.Range[2]; local step=o3.Increment or 1; local v=clamp(o3.CurrentValue,lo,hi); local r=row(90)
+                        labelRow(r,o3.Name,29)
+                        local minus=btn(r,'−',7,35,UDim2.fromOffset(37,44),44,P.nav); local plus=btn(r,'+',0,35,UDim2.fromOffset(37,44),44,P.nav); plus.Position=UDim2.new(1,-44,0,35)
+                        local bar=btn(r,'',50,35,UDim2.new(1,-100,0,44),44,P.nav); local fill=block(bar,0,36,UDim2.new(0,0,0,5),5,accent); rounded(fill,2); tint(fill,'BackgroundColor3')
+                        local function set(x) local k=tonumber(x); if finite(k) then v=clamp(k,lo,hi) end; bar.Text=('%g'):format(v); fill.Size=UDim2.new(hi>lo and (v-lo)/(hi-lo) or 0,0,0,5) end
+                        local function change(x) set(x); o3.Callback(v) end
+                        set(v); scope:connect(minus.Activated,function() change(v-step) end); scope:connect(plus.Activated,function() change(v+step) end)
+                        scope:connect(bar.InputBegan,function(input) if input.UserInputType~=Enum.UserInputType.Touch and input.UserInputType~=Enum.UserInputType.MouseButton1 then return end; if bar.AbsoluteSize.X<=0 then return end; local f=clamp((input.Position.X-bar.AbsolutePosition.X)/bar.AbsoluteSize.X,0,1); change(lo+math.floor(f*(hi-lo)/step+.5)*step) end)
+                        return {Set=function(_,x) set(x) end}
+                    end
+                    function sec:CreateInput(o3)
+                        local r=row(76); labelRow(r,o3.Name,28)
+                        local b2=make('TextBox',{Position=UDim2.fromOffset(7,30),Size=UDim2.new(1,-14,0,40),BackgroundColor3=P.nav,BorderSizePixel=0,TextColor3=P.text,PlaceholderText=o3.Placeholder or '',Text=o3.CurrentValue or '',TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false},r); rounded(b2,7); scope:connect(b2.FocusLost,function() o3.Callback(b2.Text) end); return b2
+                    end
+                    function sec:CreateColorPicker(o3)
+                        local r=row(77); labelRow(r,o3.Name,28); local sw=make('ScrollingFrame',{Position=UDim2.fromOffset(7,31),Size=UDim2.new(1,-14,0,40),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,CanvasSize=UDim2.fromOffset(7*43,0),ScrollingDirection=Enum.ScrollingDirection.X},r)
+                        local colors2={o3.Default,C(95,219,177),C(91,179,255),C(180,127,255),C(255,110,143),C(255,213,102),C(255,255,255)}
+                        for i,col in ipairs(colors2) do local choice=btn(sw,'', (i-1)*43,0,UDim2.fromOffset(37,35),35,col); scope:connect(choice.Activated,function() o3.Callback(col) end) end; return r
                     end
                     return sec
                 end
@@ -1248,7 +1198,7 @@ local function loadLibrary()
             end
             gui.Parent=A.pg; gui.Enabled=true; main.Visible=true; pcall(resize)
         end)
-        if not ok then scope:close(); destroy(gui); self.resize=nil; self.scale=nil; error(err) end
+        if not ok then scope:close(); destroy(gui); lib.resize=nil; error(err) end
         return w
     end
     A.lib=lib; return lib
@@ -1263,7 +1213,7 @@ local function buildWindow()
     closeWindow(); local generation=A.uiGeneration; local lib=loadLibrary()
     assert(A.alive and A.uiGeneration==generation,'Menu build cancelled by lifecycle change')
     boot.stage='Create native window'
-    local w=lib:CreateWindow({Name='SCRIPT HUB | ECLIPSE',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.2'})
+    local w=lib:CreateWindow({Name='SCRIPT HUB | AURORA',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.4'})
     assert(w,'Native menu returned no window')
     if not A.alive or A.uiGeneration~=generation then pcall(function() w:Destroy() end); error('Menu build cancelled by lifecycle change') end
     A.window=w
@@ -1309,7 +1259,7 @@ local function buildWindow()
     local home=tab('Home','home'); local player=tab('Player','person'); local esp=tab('ESP','eye'); local survivor=tab('Survivor','shield'); local killer=tab('Killer','sword'); local world=tab('World','target'); local misc=tab('Misc','sparkles'); local settings=tab('Settings','settings')
     local s=section(home,'Profile')
     info(s,'Local profile',maskName(me.DisplayName)..' | @'..maskName(me.Name))
-    info(s,'Script Hub','Eclipse Edition V'..VERSION..' | Owner: CEN | Violence District')
+    info(s,'Script Hub','Aurora Edition V'..VERSION..' | Owner: CEN | Violence District')
     s=section(home,'Performance'); info(s,'LIVE / FPS & PING','Collecting local metrics...','performance'); info(s,'Session','Starting...','session')
     s=section(home,'Discord'); info(s,'Script Hub Community',INVITE); action(s,'Discord invite',function() notice('Discord',INVITE,true) end)
     s=section(player,'Movement'); info(s,'Speed Boost','Unavailable. Speed monitor does not modify WalkSpeed.'); info(s,'Speed Monitor','Waiting...','speed'); toggle(s,'Noclip (local test)','noclip'); info(s,'God Mode','Unavailable: no server-authorized damage API verified.')
@@ -1331,7 +1281,7 @@ local function buildWindow()
     s=section(misc,'Notifications'); toggle(s,'Lobby killer announcement','killerNotify'); info(s,'Killer ability notify','Unavailable: no verified ability signal.')
     s=section(misc,'Hitbox'); toggle(s,'Hitbox (Killer Only)','hitKiller'); toggle(s,'Hitbox (All Players)','hitAll'); toggle(s,'Visual-only mode (recommended)','hitVisual'); slider(s,'Hitbox size','hitSize'); slider(s,'Hitbox transparency','hitAlpha',.05); info(s,'Hitbox status','Waiting...','hitbox'); info(s,'Local test','Visual mode does not change the actual hitbox. Nonvisual mode changes only local properties, which may be ignored by the server.')
     s=section(misc,'Unavailable'); for _,n in ipairs({'Select Player to Fling','Fling Selected Player','Auto Fling Killer','Stop All Fling'}) do info(s,n,'Unavailable: not implemented.') end
-    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','If the menu is removed, all features stop and the script unloads.'); action(s,'Center menu',function() showWindow(); if w.Center then w:Center() end end); action(s,'Recover menu',function() showWindow(); if w.Center then w:Center() end; resetWorkers() end); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
+    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','Use − to minimize and SH to reopen. Stop and unload removes everything. If the menu is removed unexpectedly, all features stop.'); action(s,'Center menu',function() showWindow(); if w.Center then w:Center() end end); action(s,'Recover menu',function() showWindow(); if w.Center then w:Center() end; resetWorkers() end); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
     guarded('Menu accent picker',function() s:CreateColorPicker({Name='Menu accent',Default=accent,Callback=function(v) if isCurrent() and typeof(v)=='Color3' then accent=v; guarded('Accent',function() w:SetAccent(v) end) end end}) end)
     action(s,'Stop and unload',function() if env.ScriptHubVDStop then env.ScriptHubVDStop() end end)
     if w.SetAccent then pcall(function() w:SetAccent(accent) end) end
