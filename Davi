@@ -1,12 +1,12 @@
--- Script Hub | Obsidian Edition | Violence District V8.6 | Obsidian UI; isolated startup; no HTTP startup
+-- Script Hub | Violence District V8.8 | Official WindUI Dark; single window
 -- Owner: CEN | Script Hub Development Team
 -- Rebuild of V5.2.4. Use only in an experience you own or are authorized to test.
 -- Client-side observations and tests; server acceptance is not established.
--- UI: native Roblox instances; no third-party runtime download.
+-- UI: official WindUI; one startup download, no fallback menu.
 -- No anti-cheat bypass, hidden remote discovery, or automatic external messages.
 -- Optional local features default OFF. The speed monitor is read-only.
 
-local VERSION = '8.6.0'
+local VERSION = '8.8.0'
 local INVITE = 'https://discord.gg/qJPGNJdze'
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function finite(x) return type(x)=='number' and x==x and x>-math.huge and x<math.huge end
@@ -171,26 +171,10 @@ local function runTests()
 end
 if ...=='__TEST_ONLY__' then return runTests() end
 
--- Startup status is independent of LucidUI. It is removed when the menu opens.
+-- Startup messages go to the console only.
 local boot={stage='Initializing',cleanup=nil}
 local function bootMessage(message,failed)
     if failed then warn('[Script Hub startup] '..tostring(message)) else print('[Script Hub startup] '..tostring(message)) end
-    pcall(function()
-        local player=game:GetService('Players').LocalPlayer
-        local pg=player and player:FindFirstChildOfClass('PlayerGui')
-        if not pg then
-            game:GetService('StarterGui'):SetCore('SendNotification',{Title='Script Hub',Text=tostring(message):sub(1,170),Duration=8})
-            return
-        end
-        local old=pg:FindFirstChild('SH_VD_Startup')
-        if old then old:Destroy() end
-        local gui=Instance.new('ScreenGui'); gui.Name='SH_VD_Startup'; gui.ResetOnSpawn=false; gui.DisplayOrder=190; gui.Parent=pg
-        local label=Instance.new('TextButton'); label.AnchorPoint=Vector2.new(.5,.5); label.Position=UDim2.fromScale(.5,.5); label.Size=UDim2.new(.85,0,0,132)
-        label.BackgroundColor3=Color3.fromRGB(40,25,59); label.TextColor3=Color3.new(1,1,1); label.TextWrapped=true; label.TextSize=16
-        label.Text='SCRIPT HUB | '..(failed and 'STARTUP ERROR' or 'LOADING')..'\n'..tostring(message):sub(1,450)..(failed and '\nTap to dismiss' or '')
-        label.Parent=gui
-        if failed then label.Activated:Connect(function() gui:Destroy() end) end
-    end)
 end
 local function clearBoot()
     pcall(function()
@@ -200,7 +184,7 @@ local function clearBoot()
 end
 local function start()
 boot.stage='Waiting for local game'
-bootMessage('Starting Obsidian UI...',false)
+bootMessage('Starting WindUI...',false)
 local P=game:GetService('Players')
 local R=game:GetService('RunService')
 local I=game:GetService('UserInputService')
@@ -228,7 +212,7 @@ for _,key in ipairs({'ScriptHubVDStop','PhantomStop'}) do
     local previous=env[key]
     if type(previous)=='function' and not stopped[previous] then stopped[previous]=true; pcall(previous,'Replaced by new instance') end
 end
-boot.stage='Initialize menu'; bootMessage('Opening local menu...',false)
+boot.stage='Initialize menu'; bootMessage('Opening WindUI...',false)
 local saved=env.ScriptHubVDPrefs
 local S=normalizePrefs(saved)
 -- Do not automatically start gameplay tests after a fresh injection. Rebuilding
@@ -263,6 +247,7 @@ function Scope:close()
     for i=#self.items,1,-1 do pcall(self.items[i]) end; self.items={}
 end
 A.scope=Scope.new()
+boot.cleanup=function() A.alive=false; A.scope:close() end
 local function log(level,tag,message)
     local entry={at=now(),level=level,tag=tag,text=tostring(message):sub(1,320)}
     A.logs[#A.logs+1]=entry; if #A.logs>80 then table.remove(A.logs,1) end
@@ -480,7 +465,7 @@ local function espTick()
     for _,kind in ipairs(worldKinds) do enabled=enabled or S[kind] end
     if not enabled then if next(Overlay.entries) then clearOverlays() end; return 'Off' end
     local origin=espOrigin()
-    if not origin then return 'Waiting for reference position' end
+    if not origin then clearOverlays(); return 'Waiting for reference position' end
     local function markerDistance(p) return (origin-p.Position).Magnitude end
     local list={}; local seen={}; local known,unknown=0,0
     local function candidate(o,p,k,t,d,priority)
@@ -677,7 +662,10 @@ local function inputCheck()
 end
 local function skillTick(t)
     if not S.skill then if Skill.check or ownsInput(Input.pending,'skill') then resetSkill('Off') else A.skillStatus='Off' end; return end
-    if role(me)~='Survivor' or not healthy(me) then if Skill.check then resetSkill('Waiting for Survivor') end; A.skillStatus='Waiting for Survivor'; return end
+    if role(me)~='Survivor' or not healthy(me) then
+        if Skill.check or ownsInput(Input.pending,'skill') then resetSkill('Waiting for Survivor') end
+        A.skillStatus='Waiting for confirmed Survivor role'; return
+    end
     local ui=A.pg and A.pg:FindFirstChild('SkillCheckPromptGui')
     local check=ui and ui:FindFirstChild('Check')
     if not check or not check:IsA('GuiObject') or not isVisible(check) then
@@ -688,7 +676,10 @@ local function skillTick(t)
         A.skillStatus='Waiting for visible prompt'; return
     end
     local needle=check:FindFirstChild('Line'); local goal=check:FindFirstChild('Goal')
-    if not needle or not goal or not needle:IsA('GuiObject') or not goal:IsA('GuiObject') then A.skillStatus='Unrecognized prompt'; return end
+    if not needle or not goal or not needle:IsA('GuiObject') or not goal:IsA('GuiObject') then
+        if Skill.check or ownsInput(Input.pending,'skill') then resetSkill('Unrecognized prompt') end
+        A.skillStatus='Unrecognized prompt'; return
+    end
     if check~=Skill.check or needle~=Skill.needle or goal~=Skill.goal then
         if Skill.pending then Skill.unverified=Skill.unverified+1; Skill.lastOutcome='Prompt replaced before result' end
         Skill.check=check; Skill.needle=needle; Skill.goal=goal; Skill.prev=nil; Skill.lastAt=0; Skill.cycle=Skill.cycle+1; Skill.latched=false; Skill.pending=nil
@@ -760,7 +751,7 @@ do
         self.armedUntil=now()+15; self.status='Minimize menu and tap the dagger button within 15s (manual use)'
         notice('Parry calibration',self.status,true)
     end
-    A.scope:connect(I.InputBegan,function(input)
+    guarded('Optional calibration event',function() A.scope:connect(I.InputBegan,function(input)
         if not A.alive or now()>M.armedUntil or input.UserInputType~=Enum.UserInputType.Touch then return end
         if not A.pg then return end
         local p=input.Position
@@ -781,7 +772,7 @@ do
                 notice('Parry calibration',M.status,true); return
             end
         end
-    end)
+    end) end)
     function M:setIds(s)
         local fresh={}; local n=0
         for id in tostring(s):gmatch('%d+') do if #id>=5 and not fresh[id] and n<40 then fresh[id]=true; n=n+1 end end
@@ -898,7 +889,7 @@ local function leverTick(t)
     if Lever.last==nearest and t-Lever.lastAt<math.max(S.leverInterval,nearest.HoldDuration+.25) then return end
     Lever.last=nearest; Lever.lastAt=t; A.leverAttempts=A.leverAttempts+1
     local ok,e=pcall(fireproximityprompt,nearest)
-    if ok then Lever.status='Prompt request sent; server result unknown' else Lever.failures=Lever.failures+1; Lever.status=tostring(e) end
+    if inputAccepted(ok,e) then Lever.status='Prompt request sent; server result unknown' else Lever.failures=Lever.failures+1; Lever.status=ok and 'Prompt API rejected request' or tostring(e) end
 end
 addWorker('Gate prompts',function() return S.leverInterval end,function(t) leverTick(t); return Lever.status end)
 local idleConn=nil
@@ -998,12 +989,7 @@ local function killerTick()
     end
     if key=='' then HUD.roleReset=true; HUD.announced=''; if banner then banner.Visible=false end; return end
     if not S.killerNotify or A.phase~='lobby' or (key==HUD.priorKiller and not HUD.roleReset and HUD.announced=='') then if banner then banner.Visible=false end; return end
-    if banner and A.bannerName and A.bannerSub then
-        A.bannerName.Text=key
-        A.bannerSub.Text=HUD.timer and ('Round starts / %02d:%02d'):format(math.floor(HUD.timer/60),HUD.timer%60) or 'Waiting for the next round'
-        if A.bannerFace and players[1] then A.bannerFace.Image='rbxthumb://type=AvatarHeadShot&id='..players[1].UserId..'&w=150&h=150' end
-        banner.Visible=true
-    end
+    if HUD.announced~=key then notice('Killer selected',key,true) end
     HUD.announced=key
 end
 addWorker('Name privacy',.3,privacyTick)
@@ -1012,6 +998,7 @@ addWorker('Killer banner',.5,killerTick)
 
 -- Central preference callback. Temporary failures do not clear toggles.
 local function setPreference(k,v)
+    if A.synchronizing then return end
     if A.runtimeUnavailable and v==true then
         for _,active in ipairs(ACTIVE_FEATURES) do if k==active then
             local control=A.controls[k]; if control and control.Set then pcall(function() control:Set(false) end) end
@@ -1035,337 +1022,104 @@ local function setPreference(k,v)
 end
 local function windowAvailable()
     local w=A.window
-    return w and w.Gui and w.Gui.Parent==A.pg and w.Main and w.Root and w.Root.Parent==w.Gui and w.Main.Parent==w.Root
+    return w and not w.destroyed and w.Gui and w.Gui.Parent and w.Main and w.Main.Parent and w.Main:IsDescendantOf(w.Gui)
 end
 local function menuLossReason(t)
     if not A.uiReady then return nil end
     local w=A.window
-    local attached=windowAvailable() and me:FindFirstChildOfClass('PlayerGui')==A.pg
-    if not attached then return 'Menu or PlayerGui removed' end
+    if not windowAvailable() or me:FindFirstChildOfClass('PlayerGui')~=A.pg then return 'Menu or PlayerGui removed' end
     local masked=Input.pending and Input.pending.mask==w.Main
-    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,not not (w.Floating and w.Pill and w.Pill.Parent==w.Root and w.Pill.Visible),not not masked)
+    local reason=lostMenu(true,true,w.Gui.Enabled,w.Main.Visible,w.minimized,not not masked)
     if reason=='Menu hidden without restore control' then
         A.hiddenSince=A.hiddenSince or t
-        if t-A.hiddenSince<0.5 then return nil end
+        if t-A.hiddenSince<1 then return nil end
     else A.hiddenSince=nil end
     return reason
 end
 local function showWindow()
-    A.revision=A.revision+1; A.desiredVisible=true
-    if not windowAvailable() then A.nextBuild=0; return end
+    if not windowAvailable() then return end
     local w=A.window
-    if w.Floating and type(w.RestoreFromPill)=='function' then pcall(function() w:RestoreFromPill() end) end
-    if type(w.SetVisible)=='function' then pcall(function() w:SetVisible(true) end) end
-    w.Gui.Enabled=true; w.Main.Visible=true
+    A.revision=A.revision+1; A.desiredVisible=true
+    if w.minimized then w.raw:Open() end
 end
 local function stopFeatures()
     for _,k in ipairs(ACTIVE_FEATURES) do setPreference(k,false) end
     clearOverlays(); clearHits(); restoreAll(Move.original); releaseInput()
-    for k,obj in pairs(A.controls) do if obj.Set then pcall(function() obj:Set(S[k]) end) end end
-end
-local OPTIONAL_UI_PROPERTIES={AutomaticSize=true,AutomaticCanvasSize=true,ScrollBarImageColor3=true,ApplyStrokeMode=true,TextTruncate=true}
-local function make(class,props,parent)
-    local o=Instance.new(class)
-    local ok,err=pcall(function()
-        for k,v in pairs(props or {}) do
-            if OPTIONAL_UI_PROPERTIES[k] then pcall(function() o[k]=v end) else o[k]=v end
-        end
-        o.Parent=parent
-    end)
-    if not ok then destroy(o); error(class..': '..tostring(err),0) end
-    return o
-end
-local function rounded(parent,r) return make('UICorner',{CornerRadius=UDim.new(0,r)},parent) end
--- Notification layer only: no external SH, RE or STOP controls.
-local function dockAvailable()
-    return A.dock and A.dock.Parent==A.pg and A.banner and A.banner.Parent==A.dock
-end
-local function buildDock()
-    if A.dockScope then A.dockScope:close() end
-    A.dockScope=Scope.new(); local scope=A.dockScope
-    destroy(A.pg:FindFirstChild('SH_VD_Dock'))
-    destroy(A.pg:FindFirstChild('SH_VD_Notifications'))
-    local gui=scope:instance(make('ScreenGui',{Name='SH_VD_Notifications',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=120,ZIndexBehavior=Enum.ZIndexBehavior.Sibling},A.pg)); A.dock=gui
-    local banner=make('Frame',{Name='KillerBanner',AnchorPoint=Vector2.new(.5,0),Position=UDim2.new(.5,0,0,52),Size=UDim2.new(.82,0,0,94),BackgroundColor3=C(38,23,42),Visible=false},gui); rounded(banner,14); A.banner=banner
-    make('UISizeConstraint',{MaxSize=Vector2.new(440,94)},banner); make('UIStroke',{Color=C(190,67,109),Thickness=1.4},banner)
-    local face=make('ImageLabel',{BackgroundColor3=C(69,37,62),Size=UDim2.fromOffset(58,58),Position=UDim2.fromOffset(14,18),Image=''},banner); rounded(face,10); A.bannerFace=face
-    local function line(text,y,h,size,color,bold)
-        return make('TextLabel',{BackgroundTransparency=1,Size=UDim2.new(1,-90,0,h),Position=UDim2.fromOffset(82,y),Text=text,Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=size,TextColor3=color,TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd},banner)
+    A.synchronizing=true
+    for _,k in ipairs(ACTIVE_FEATURES) do
+        local obj=A.controls[k]; if obj and obj.Set then pcall(function() obj:Set(false) end) end
     end
-    line('SCRIPT HUB / NEXT ROUND',8,15,10,C(190,159,193),true)
-    line('KILLER SELECTED',25,20,16,C(255,112,150),true)
-    A.bannerName=line('',46,20,15,C(255,242,250),true)
-    A.bannerSub=line('',68,16,11,C(195,172,198),false)
+    A.synchronizing=false
 end
-
--- Obsidian UI 1.0 embedded; replaces Nimbus completely.
+-- Official WindUI only. Adapter translates existing controls, not a second GUI.
 local function loadLibrary()
     if A.lib then return A.lib end
-    boot.stage='Initialize Obsidian UI'
-    local function embeddedObsidian()
--- Obsidian UI 1.0 | Native Roblox UI module, for your own experience.
--- Install as a ModuleScript in ReplicatedStorage. No external dependencies.
-local UI = {}
-local Players = game:GetService('Players')
-local TweenService = game:GetService('TweenService')
-local UIS = game:GetService('UserInputService')
-local C = Color3.fromRGB
-local U = UDim2.new
-local V = Vector2.new
-local palette = {bg=C(12,15,23), rail=C(17,21,32), card=C(25,30,44), line=C(48,56,76), text=C(244,247,255), muted=C(161,174,200), accent=C(139,157,255), good=C(85,226,176)}
-local function make(class,parent,props)
-    local o=Instance.new(class)
-    for k,v in pairs(props or {}) do
-        if k=='AutomaticCanvasSize' or k=='TextTruncate' or k=='ApplyStrokeMode' or k=='ScrollBarImageColor3' then pcall(function() o[k]=v end) else o[k]=v end
-    end
-    o.Parent=parent
-    return o
-end
-local function rounded(o,r) make('UICorner',o,{CornerRadius=UDim.new(0,r or 10)}); return o end
-local function stroke(o,color,alpha) return make('UIStroke',o,{Color=color,Transparency=alpha or 0,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
-local function frame(p,color,pos,size)
-    return make('Frame',p,{BackgroundColor3=color,BorderSizePixel=0,Position=pos or U(0,0,0,0),Size=size or U(1,0,1,0)})
-end
-local function label(p,txt,size,color,pos,sz,bold)
-    return make('TextLabel',p,{BackgroundTransparency=1,Text=tostring(txt or ''),Font=bold and Enum.Font.GothamBold or Enum.Font.Gotham,TextSize=size or 14,TextColor3=color,Position=pos or U(0,0,0,0),Size=sz or U(1,0,1,0),TextXAlignment=Enum.TextXAlignment.Left,TextTruncate=Enum.TextTruncate.AtEnd})
-end
-local function button(p,txt,col,bg,pos,sz)
-    return rounded(make('TextButton',p,{BackgroundColor3=bg,BorderSizePixel=0,Text=txt,TextColor3=col,Font=Enum.Font.GothamBold,TextSize=13,Position=pos,Size=sz,AutoButtonColor=false}),9)
-end
-local function opt(t,a,b,default) local v=t[a]; if v==nil then v=t[b] end; if v==nil then return default end; return v end
-local function quant(v,a,b,s) v=math.clamp(tonumber(v) or a,a,b); if v==b then return b end; return math.clamp(a+math.floor((v-a)/s+0.5)*s,a,b) end
-function UI:CreateWindow(cfg)
-    cfg=cfg or {}; local p=palette; local accent=cfg.Accent or p.accent
-    local player=Players.LocalPlayer; assert(player,'Use a LocalScript on the client')
-    local parent=cfg.Parent or player:WaitForChild('PlayerGui')
-    local id=cfg.Id or 'ObsidianUI'; local old=parent:FindFirstChild(id); if old then old:Destroy() end
-    local w={Tabs={},Flags={},_connections={},_controls={},_alive=true,_hidden=false,Floating=false}
-    local requestedScale=1; local targetScale=1
-    local function on(signal,fn) local c=signal:Connect(function(...) if w._alive then fn(...) end end); table.insert(w._connections,c); return c end
-    local animations=setmetatable({},{__mode='k'})
-    local function tween(o,props,d)
-        if not w._alive then return end
-        local ok=pcall(function()
-            if animations[o] then animations[o]:Cancel() end
-            local t=TweenService:Create(o,TweenInfo.new(d or .18,Enum.EasingStyle.Quint,Enum.EasingDirection.Out),props); animations[o]=t; t:Play()
-        end)
-        if not ok then for k,v in pairs(props) do pcall(function() o[k]=v end) end end
-    end
-    local function call(fn,...) if fn then local ok,err=pcall(fn,...); if not ok then warn('[Obsidian] '..tostring(err)) end end end
-    local gui=make('ScreenGui',parent,{Name=id,ResetOnSpawn=false,DisplayOrder=180,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,IgnoreGuiInset=false})
-    local root=frame(gui,p.bg); root.BackgroundTransparency=1; root.Active=false
-    local main=rounded(frame(root,p.bg,U(.5,0,.5,0),U(0,760,0,490)),18); main.AnchorPoint=V(.5,.5); main.ClipsDescendants=true; stroke(main,p.line,.15)
-    local scale=make('UIScale',main,{Scale=1})
-    local grad=make('UIGradient',main,{Color=ColorSequence.new(C(255,255,255),C(199,210,255)),Rotation=90})
-    local header=frame(main,p.rail,U(0,0,0,0),U(1,0,0,68)); header.Active=true
-    local logo=rounded(frame(header,accent,U(0,15,0,15),U(0,38,0,38)),12)
-    local lg=label(logo,'SH',22,p.bg,nil,nil,true); lg.TextXAlignment=Enum.TextXAlignment.Center
-    label(header,opt(cfg,'Name','name','OBSIDIAN'),19,p.text,U(0,65,0,10),U(1,-170,0,25),true)
-    label(header,opt(cfg,'Subtitle','subtitle','Interface suite / 01'),11,p.muted,U(0,65,0,35),U(1,-170,0,18))
-    local min=button(header,'—',p.text,p.card,U(1,-94,0,15),U(0,36,0,38))
-    local close=button(header,'×',p.text,p.card,U(1,-50,0,15),U(0,36,0,38)); close.TextSize=21
-    local line=frame(main,p.line,U(0,0,0,68),U(1,0,0,1))
-    local rail=frame(main,p.rail,U(0,0,0,69),U(0,168,1,-69))
-    local nav=make('ScrollingFrame',rail,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,8,0,12),Size=U(1,-16,1,-58),ScrollBarThickness=2,ScrollBarImageColor3=accent,CanvasSize=U(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y})
-    make('UIListLayout',nav,{Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
-    local foot=label(rail,'●  UI READY',10,p.good,U(0,12,1,-40),U(1,-18,0,26),true)
-    local content=frame(main,p.bg,U(0,168,0,69),U(1,-168,1,-69)); content.ClipsDescendants=true
-    local heading=label(content,'Overview',22,p.text,U(0,16,0,9),U(1,-32,0,28),true)
-    local search=rounded(make('TextBox',content,{BackgroundColor3=p.card,BorderSizePixel=0,Position=U(0,16,0,46),Size=U(1,-32,0,38),Text='',PlaceholderText='Search controls…',PlaceholderColor3=p.muted,TextColor3=p.text,Font=Enum.Font.Gotham,TextSize=13,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left}),10)
-    make('UIPadding',search,{PaddingLeft=UDim.new(0,12),PaddingRight=UDim.new(0,12)})
-    local restore=button(root,'SH  /  OPEN',p.bg,accent,U(0,14,.45,0),U(0,100,0,48)); restore.Visible=false; restore.ZIndex=20
-    local toastHost=frame(root,p.bg,U(1,-12,1,-12),U(0,290,0,210)); toastHost.AnchorPoint=V(1,1); toastHost.BackgroundTransparency=1; toastHost.ZIndex=30
-    make('UIListLayout',toastHost,{Padding=UDim.new(0,8),VerticalAlignment=Enum.VerticalAlignment.Bottom,SortOrder=Enum.SortOrder.LayoutOrder})
-    w.Gui=gui; w.Root=root; w.Main=main; w.Pill=restore
-    local drag,activeSlider,compact,selected=nil,nil,false,nil
-    local function clampCenter(x,y)
-        local s=root.AbsoluteSize; local m=main.AbsoluteSize
-        return math.clamp(x,m.X/2,math.max(m.X/2,s.X-m.X/2)),math.clamp(y,m.Y/2,math.max(m.Y/2,s.Y-m.Y/2))
-    end
-    local function responsive()
-        local s=root.AbsoluteSize; if s.X<=0 or s.Y<=0 then return end
-        targetScale=math.max(.1,math.min(requestedScale,(s.X-20)/320,(s.Y-20)/270)); scale.Scale=targetScale
-        local width=math.min(780,math.max(1,(s.X-20)/targetScale)); local height=math.min(510,math.max(1,(s.Y-20)/targetScale))
-        compact=width<570; local r=compact and 56 or 168
-        main.Size=U(0,width,0,height); main.Position=U(.5,0,.5,0)
-        rail.Size=U(0,r,1,-69); content.Position=U(0,r,0,69); content.Size=U(1,-r,1,-69)
-        foot.Text=compact and '●' or '●  UI READY'
-        toastHost.Size=U(0,math.min(290,math.max(1,s.X-24)),0,210)
-        for _,t in ipairs(w.Tabs) do t.Nav.Text=compact and t.Short or ('  '..t.Short..'   '..t.Name) end
-    end
-    function w:Center() main.Position=U(.5,0,.5,0) end
-    function w:SetUIScale(v) requestedScale=math.clamp(tonumber(v) or 1,.6,1.4); responsive() end
-    function w:SetAccent(v)
-        local old=accent; accent=v
-        for _,o in ipairs(gui:GetDescendants()) do
-            for _,k in ipairs({'BackgroundColor3','TextColor3','ScrollBarImageColor3','Color'}) do
-                pcall(function() if o[k]==old then o[k]=v end end)
-            end
-        end
-    end
-    function w:Notify(c)
-        c=c or {}; local n=rounded(frame(toastHost,p.card,nil,U(1,0,0,64)),12); stroke(n,accent,.48)
-        label(n,opt(c,'Title','title','Obsidian'),14,p.text,U(0,12,0,8),U(1,-24,0,20),true)
-        local body=label(n,opt(c,'Content','content',''),12,p.muted,U(0,12,0,29),U(1,-24,0,28)); body.TextWrapped=true; body.TextTruncate=Enum.TextTruncate.None
-        task.delay(math.clamp(tonumber(c.Duration or c.duration) or 3,1,15),function() if n.Parent then n:Destroy() end end)
-    end
-    function w:SetVisible(v)
-        if not self._alive then return end
-        local wasHidden=self._hidden; self._hidden=not v; self.Floating=not v; restore.Visible=not v; main.Visible=v; drag=nil; activeSlider=nil
-        if cfg.OnVisibilityChanged then call(cfg.OnVisibilityChanged,v) end
-        if v and wasHidden then scale.Scale=targetScale*.96; tween(scale,{Scale=targetScale},.22) end
-    end
-    function w:RestoreFromPill() self:SetVisible(true) end
-    function w:Destroy()
-        if not self._alive then return end; self._alive=false; drag=nil; activeSlider=nil
-        for _,c in ipairs(self._connections) do c:Disconnect() end; table.clear(self._connections)
-        for _,t in pairs(animations) do t:Cancel() end
-        if gui.Parent then gui:Destroy() end
-    end
-    on(gui.Destroying,function() if w._alive then w._alive=false; for _,c in ipairs(w._connections) do c:Disconnect() end; table.clear(w._connections); for _,t in pairs(animations) do t:Cancel() end; drag=nil; activeSlider=nil end end)
-    on(min.Activated,function() w:SetVisible(false) end); on(restore.Activated,function() w:SetVisible(true) end); on(close.Activated,function() w:SetVisible(false) end)
-    on(root:GetPropertyChangedSignal('AbsoluteSize'),responsive)
-    local function pointer(i) return i.UserInputType==Enum.UserInputType.Touch or i.UserInputType==Enum.UserInputType.MouseButton1 end
-    on(header.InputBegan,function(i)
-        if not pointer(i) then return end
-        if i.Position.X>header.AbsolutePosition.X+header.AbsoluteSize.X-110 then return end
-        drag={input=i,start=V(i.Position.X,i.Position.Y),center=main.AbsolutePosition-root.AbsolutePosition+main.AbsoluteSize/2}
-    end)
-    on(UIS.InputChanged,function(i)
-        if activeSlider and (i==activeSlider.input or (activeSlider.mouse and i.UserInputType==Enum.UserInputType.MouseMovement)) then activeSlider.update(i.Position.X) end
-        if drag and (i==drag.input or (drag.input.UserInputType==Enum.UserInputType.MouseButton1 and i.UserInputType==Enum.UserInputType.MouseMovement)) then
-            local v=drag.center+V(i.Position.X,i.Position.Y)-drag.start; local x,y=clampCenter(v.X,v.Y); main.Position=U(0,x,0,y)
-        end
-    end)
-    on(UIS.InputEnded,function(i) if drag and i==drag.input then drag=nil end; if activeSlider and i==activeSlider.input then activeSlider=nil end end)
-    on(UIS.InputBegan,function(i,processed) if not processed and i.KeyCode==(cfg.ToggleUIKeybind or Enum.KeyCode.RightShift) then w:SetVisible(w._hidden) end end)
-    local function filter()
-        if not selected then return end; local q=string.lower(search.Text)
-        for _,item in ipairs(selected.Rows) do item.Frame.Visible=q=='' or string.find(item.Search,q,1,true)~=nil end
-    end
-    on(search:GetPropertyChangedSignal('Text'),filter)
-    local function choose(t)
-        selected=t; heading.Text=t.Name
-        for _,other in ipairs(w.Tabs) do other.Page.Visible=other==t; tween(other.Nav,{BackgroundColor3=other==t and accent or p.rail}); other.Nav.TextColor3=other==t and p.bg or p.muted end
-        filter()
-    end
-    local function handle(o,initial,render,normalize)
-        local h={Value=initial}; local flag=opt(o,'Flag','flag',nil); local cb=opt(o,'Callback','callback',nil)
-        assert(not flag or not w._controls[flag],'Duplicate flag: '..tostring(flag))
-        function h:Set(v,silent) if not w._alive then return end; if normalize then v=normalize(v) end; if self.Value==v then return end; self.Value=v; if flag then w.Flags[flag]=v end; render(v); if not silent then call(cb,v) end end
-        function h:Get() return self.Value end
-        if flag then w.Flags[flag]=initial; w._controls[flag]=h end; render(initial); return h
-    end
-    function w:CreateTab(name,icon)
-        if type(name)=='table' then icon=name.Icon or name.icon; name=name.Name or name.name end
-        name=tostring(name or 'Tab'); local t={Name=name,Short=name:sub(1,2):upper(),Rows={}}
-        t.Nav=button(nav,t.Short,p.muted,p.rail,U(0,0,0,0),U(1,-2,0,44)); t.Nav.LayoutOrder=#self.Tabs+1; t.Nav.TextXAlignment=Enum.TextXAlignment.Center
-        t.Page=make('ScrollingFrame',content,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,16,0,96),Size=U(1,-32,1,-108),CanvasSize=U(0,0,0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=3,ScrollBarImageColor3=accent,ScrollingDirection=Enum.ScrollingDirection.Y,Visible=false})
-        make('UIListLayout',t.Page,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder}); make('UIPadding',t.Page,{PaddingRight=UDim.new(0,5),PaddingBottom=UDim.new(0,8)})
-        local function row(o,h)
-            local f=rounded(frame(t.Page,p.card,nil,U(1,0,0,h or 60)),11); f.LayoutOrder=#t.Rows+1; stroke(f,p.line,.6)
-            local n=opt(o,'Name','name','Control'); local d=opt(o,'Description','description',''); table.insert(t.Rows,{Frame=f,Search=string.lower(n..' '..d)})
-            return f,n,d
-        end
-        local function title(f,n,d,reserve)
-            local a=label(f,n,14,p.text,U(0,12,0,d=='' and 0 or 9),U(1,-(reserve or 24),0,d=='' and 54 or 20),true)
-            if d~='' then label(f,d,11,p.muted,U(0,12,0,31),U(1,-(reserve or 24),0,18)) end; return a
-        end
-        function t:CreateSection(name) local f,n=row({Name=type(name)=='table' and (name.Name or name.name) or name},32); f.BackgroundTransparency=1; f:FindFirstChildOfClass('UIStroke').Enabled=false; label(f,n:upper(),11,accent,U(0,4,0,0),U(1,-8,1,0),true); return f end
-        function t:CreateParagraph(o) local f,n,d=row({Name=o.Title or o.Name or 'Information',Description=o.Content or o.Description or ''},94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,22),true); local l=label(f,d,12,p.muted,U(0,12,0,34),U(1,-24,1,-42)); l.TextWrapped=true; l.TextTruncate=Enum.TextTruncate.None; l.TextYAlignment=Enum.TextYAlignment.Top; return f end
-        function t:CreateTextDisplay(o)
-            local f,n,d=row({Name=o.Title or 'Information',Description=o.Content or ''},94)
-            label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,22),true)
-            local l=label(f,d,12,p.muted,U(0,12,0,34),U(1,-24,1,-42)); l.TextWrapped=true; pcall(function() l.TextTruncate=Enum.TextTruncate.None end); l.TextYAlignment=Enum.TextYAlignment.Top
-            local h={}
-            function h:Set(v)
-                l.Text=tostring(v or '')
-                local lines=0; for line in (l.Text..'\n'):gmatch('(.-)\n') do lines=lines+math.max(1,math.ceil(#line/30)) end
-                f.Size=U(1,0,0,math.max(82,math.min(440,48+lines*16)))
-            end
-            h:Set(d); return h
-        end
-        function t:CreateColorPicker(o)
-            local f,n=row(o,88); label(f,n,14,p.text,U(0,12,0,7),U(1,-24,0,22),true)
-            local sw=make('ScrollingFrame',f,{BackgroundTransparency=1,BorderSizePixel=0,Position=U(0,12,0,35),Size=U(1,-24,0,43),CanvasSize=U(0,7*44,0,0),ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3})
-            local choices={o.Default or accent,C(95,219,177),C(91,179,255),C(180,127,255),C(255,110,143),C(255,213,102),C(255,255,255)}
-            for i,col in ipairs(choices) do local v=col; local b=button(sw,'',p.text,v,U(0,(i-1)*44,0,0),U(0,36,0,36)); on(b.Activated,function() call(o.Callback,v) end) end
-            return f
-        end
-        function t:CreateToggle(o)
-            local f,n,d=row(o,60); title(f,n,d,74)
-            local sw=button(f,'',p.text,p.line,U(1,-59,.5,-13),U(0,47,0,26)); local dot=rounded(frame(sw,p.text,U(0,3,.5,-10),U(0,20,0,20)),10)
-            local h=handle(o,opt(o,'CurrentValue','value',false)==true,function(v) tween(sw,{BackgroundColor3=v and accent or p.line}); tween(dot,{Position=U(0,v and 24 or 3,.5,-10)}) end,function(v) return v==true end)
-            on(sw.Activated,function() h:Set(not h:Get()) end); return h
-        end
-        function t:CreateButton(o)
-            local f,n,d=row(o,60); title(f,n,d,78); local b=button(f,'RUN',p.bg,accent,U(1,-65,.5,-17),U(0,53,0,34)); on(b.Activated,function() call(opt(o,'Callback','callback',nil)) end); return b
-        end
-        function t:CreateSlider(o)
-            local f,n,d=row(o,86); local range=opt(o,'Range','range',{0,100}); local a,b=tonumber(range[1]) or 0,tonumber(range[2]) or 100; assert(b>a,'Slider range must increase'); local step=math.max(.000001,tonumber(opt(o,'Increment','increment',1)) or 1)
-            local val=label(f,'',13,accent,U(1,-92,0,9),U(0,80,0,20),true); val.TextXAlignment=Enum.TextXAlignment.Right; label(f,n,14,p.text,U(0,12,0,9),U(1,-112,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
-            local track=rounded(frame(f,p.line,U(0,12,1,-23),U(1,-24,0,6)),3); local fill=rounded(frame(track,accent,nil,U(0,0,1,0)),3); local knob=rounded(frame(track,p.text,U(0,-9,.5,-9),U(0,18,0,18)),9)
-            local hit=make('TextButton',f,{BackgroundTransparency=1,Text='',Size=U(1,-24,0,35),Position=U(0,12,1,-38),AutoButtonColor=false})
-            local norm=function(v) return quant(v,a,b,step) end
-            local h=handle(o,norm(opt(o,'CurrentValue','value',a)),function(v) local q=(v-a)/(b-a); val.Text=string.format('%.6g',v)..tostring(o.Suffix or o.suffix or ''); fill.Size=U(q,0,1,0); knob.Position=U(q,-9,.5,-9) end,norm)
-            local function update(x) if track.AbsoluteSize.X>0 then h:Set(a+math.clamp((x-track.AbsolutePosition.X)/track.AbsoluteSize.X,0,1)*(b-a)) end end
-            on(hit.InputBegan,function(i) if pointer(i) then drag=nil; activeSlider={input=i,mouse=i.UserInputType==Enum.UserInputType.MouseButton1,update=update}; update(i.Position.X) end end); return h
-        end
-        function t:CreateDropdown(o)
-            local f,n,d=row(o,94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
-            local choices=opt(o,'Options','options',{}); assert(#choices>0,'Dropdown requires options'); local b=button(f,'',p.text,p.rail,U(0,12,0,52),U(1,-24,0,32)); local opened=false
-            local list=frame(f,p.card,U(0,12,0,92),U(1,-24,0,#choices*36)); list.Visible=false; make('UIListLayout',list,{Padding=UDim.new(0,4),SortOrder=Enum.SortOrder.LayoutOrder}); f.ClipsDescendants=true
-            local function norm(v) if type(v)=='table' then v=v[1] end; for _,c in ipairs(choices) do if c==v then return c end end; return choices[1] end
-            local h=handle(o,norm(opt(o,'CurrentOption','value',choices[1])),function(v) b.Text=tostring(v)..'   ▾' end,norm)
-            local function show(v) opened=v; list.Visible=v; f.Size=U(1,0,0,v and (100+#choices*36) or 94) end
-            on(b.Activated,function() show(not opened) end)
-            for i,c in ipairs(choices) do local v=c; local item=button(list,tostring(v),p.text,p.rail,U(0,0,0,0),U(1,0,0,32)); item.LayoutOrder=i; on(item.Activated,function() h:Set(v); show(false) end) end; return h
-        end
-        function t:CreateInput(o)
-            local f,n,d=row(o,94); label(f,n,14,p.text,U(0,12,0,9),U(1,-24,0,20),true); if d~='' then label(f,d,11,p.muted,U(0,12,0,30),U(1,-24,0,16)) end
-            local field=rounded(make('TextBox',f,{BackgroundColor3=p.rail,BorderSizePixel=0,Text='',TextColor3=p.text,PlaceholderColor3=p.muted,PlaceholderText=o.PlaceholderText or o.Placeholder or o.placeholder or 'Type here…',Font=Enum.Font.Gotham,TextSize=13,ClearTextOnFocus=false,Position=U(0,12,0,52),Size=U(1,-24,0,32)}),8)
-            local h=handle(o,tostring(opt(o,'CurrentValue','value','')),function(v) field.Text=v end,tostring); on(field.FocusLost,function() h:Set(field.Text) end); return h
-        end
-        table.insert(self.Tabs,t); on(t.Nav.Activated,function() choose(t) end); responsive(); if not selected then choose(t) end; return t
-    end
-    function w:SetFlag(flag,value,silent) local h=self._controls[flag]; if h then h:Set(value,silent); return true end; return false end
-    function w:GetFlag(flag) return self.Flags[flag] end
-    responsive(); scale.Scale=targetScale*.96; tween(scale,{Scale=targetScale},.28); task.defer(function() if w._alive then responsive() end end)
-    return w
-end
-return UI
-
-    end
-    local UI=embeddedObsidian()
-    local lib={requested=1}
+    boot.stage='Load official WindUI'
+    local source=game:HttpGet('https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua')
+    local chunk,err=loadstring(source)
+    assert(chunk,err or 'WindUI compilation failed')
+    local UI=chunk()
+    assert(type(UI)=='table' and type(UI.CreateWindow)=='function','Invalid WindUI library')
+    local lib={}
     function lib:Notify(o)
-        if A.window and A.window._alive then A.window:Notify({Title=o.Title,Content=o.Message,Duration=o.Duration}) end
+        UI:Notify({Title=o.Title,Content=o.Message,Duration=o.Duration})
     end
     function lib:SetUIScale(v)
-        self.requested=v
-        if A.window then A.window:SetUIScale(v) end
+        if type(UI.SetUIScale)=='function' then UI:SetUIScale(v)
+        elseif UI.UIScaleObj then UI.UIScaleObj.Scale=v
+        else return false end
+        return true
+    end
+    local function sectionAdapter(target)
+        local sec={}
+        function sec:CreateTextDisplay(o)
+            local p=target:Paragraph({Title=o.Title,Desc=o.Content})
+            return {Set=function(_,v) p:SetDesc(tostring(v)) end}
+        end
+        function sec:CreateButton(o) return target:Button({Title=o.Name,Callback=o.Callback}) end
+        function sec:CreateToggle(o) return target:Toggle({Title=o.Name,Value=o.CurrentValue,Callback=o.Callback}) end
+        function sec:CreateSlider(o) return target:Slider({Title=o.Name,Step=o.Increment,Value={Min=o.Range[1],Max=o.Range[2],Default=o.CurrentValue},Callback=o.Callback}) end
+        function sec:CreateInput(o) return target:Input({Title=o.Name,Placeholder=o.Placeholder,Value=o.CurrentValue,Callback=o.Callback}) end
+        function sec:CreateColorPicker(o) return target:Colorpicker({Title=o.Name,Default=o.Default,Callback=o.Callback}) end
+        return sec
     end
     function lib:CreateWindow(o)
-        local ok,w=pcall(function()
-            return UI:CreateWindow({Name=o.Name,Subtitle=o.IntroSubtitle,Id='SH_VD_Native',Parent=A.pg,Accent=accent,OnVisibilityChanged=function(v)
-                A.revision=A.revision+1; A.desiredVisible=v
-            end})
+        local cam=workspace.CurrentCamera
+        local vs=cam and cam.ViewportSize or Vector2.new(800,600)
+        local width=math.min(690,math.max(300,vs.X-24))
+        local height=math.min(480,math.max(250,vs.Y-36))
+        local raw=UI:CreateWindow({Title='Script Hub',Author='Violence District | V'..VERSION,Folder='ScriptHubVD',Icon='compass',Theme='Dark',Transparent=false,NewElements=true,Resizable=true,Size=UDim2.fromOffset(width,height),MinSize=Vector2.new(math.min(320,width),math.min(260,height)),SideBarWidth=math.min(180,math.floor(width*.32)),HideSearchBar=false,User={Enabled=false},OpenButton={Title='SH',Enabled=true,OnlyMobile=false,Draggable=true,CornerRadius=UDim.new(1,0)}})
+        assert(raw,'WindUI did not create a window')
+        local main=raw.UIElements and raw.UIElements.Main
+        local gui=main and main:FindFirstAncestorOfClass('ScreenGui')
+        if not main or not gui then pcall(function() raw:Destroy() end); error('WindUI main container not found') end
+        local w={raw=raw,Main=main,Gui=gui,Root=main.Parent,minimized=false,destroyed=false}
+        function w:Destroy()
+            if self.destroyed then return end
+            self.destroyed=true
+            local ok=pcall(function() raw:Destroy() end)
+            if not ok and gui.Parent then gui:Destroy() end
+        end
+        raw:OnClose(function()
+            if w.destroyed then return end
+            w.minimized=true; A.desiredVisible=false; A.revision=A.revision+1
         end)
-        if not ok then destroy(A.pg:FindFirstChild('SH_VD_Native')); error(w,0) end
-        local create=w.CreateTab
+        raw:OnOpen(function()
+            if w.destroyed then return end
+            w.minimized=false; A.desiredVisible=true; A.revision=A.revision+1
+        end)
+        raw:OnDestroy(function()
+            w.destroyed=true
+            if A.alive and A.window==w then unload('WindUI closed') end
+        end)
         function w:CreateTab(opts)
-            local t=create(self,opts)
-            local section=t.CreateSection
-            function t:CreateSection(o2)
-                section(self,o2)
-                local sec={}
-                for _,name in ipairs({'CreateTextDisplay','CreateButton','CreateToggle','CreateSlider','CreateInput','CreateColorPicker'}) do
-                    local method=name
-                    sec[method]=function(_,config) return t[method](t,config) end
-                end
-                return sec
-            end
-            return t
+            local icons={person='user',home='house',sword='swords'}
+            local t=raw:Tab({Title=opts.Name,Icon=icons[opts.Icon] or opts.Icon})
+            return {CreateSection=function(_,o2)
+                local target=t:Section({Title=o2.Name,Opened=true,Box=true})
+                if not target or type(target.Toggle)~='function' then target=t end
+                return sectionAdapter(target)
+            end}
         end
         return w
     end
@@ -1380,16 +1134,16 @@ end
 local function buildWindow()
     closeWindow(); local generation=A.uiGeneration; local lib=loadLibrary()
     assert(A.alive and A.uiGeneration==generation,'Menu build cancelled by lifecycle change')
-    boot.stage='Create native window'
-    local w=lib:CreateWindow({Name='SCRIPT HUB | OBSIDIAN',Theme='Nebula',Width=690,Height=480,IntroEnabled=false,IntroTitle='SCRIPT HUB',IntroSubtitle='VIOLENCE DISTRICT V8.6'})
-    assert(w,'Native menu returned no window')
+    boot.stage='Create WindUI window'
+    local w=lib:CreateWindow({})
+    assert(w,'WindUI returned no window')
     if not A.alive or A.uiGeneration~=generation then pcall(function() w:Destroy() end); error('Menu build cancelled by lifecycle change') end
     A.window=w
     -- Some UI versions attach their instances on a later scheduler tick.
     local untilReady=now()+5
     while A.alive and A.uiGeneration==generation and not windowAvailable() and now()<untilReady do task.wait(.05) end
     assert(A.alive and A.uiGeneration==generation,'Menu build cancelled by lifecycle change')
-    assert(windowAvailable(),'Native window incomplete after initialization')
+    assert(windowAvailable(),'WindUI window incomplete after initialization')
     w.Gui.ResetOnSpawn=false
     boot.stage='Create menu controls'
     A.uiScope=Scope.new()
@@ -1397,12 +1151,14 @@ local function buildWindow()
     local missing={}
     local function tryControl(label,fn)
         local ok,obj=pcall(fn)
-        if not ok then missing[#missing+1]=label; log('ERROR','Control '..label,obj); return nil end
+        if not ok or obj==nil or obj==false then
+            missing[#missing+1]=label; log('ERROR','Control '..label,ok and 'No control returned' or obj); return nil
+        end
         return obj
     end
     local emptyControl={Set=function() end}
-    local emptySection=setmetatable({}, {__index=function() return function() return emptyControl end end})
-    local emptyTab={CreateSection=function() return emptySection end}
+    local emptySection=setmetatable({}, {__index=function() return function() error('Parent section unavailable') end end})
+    local emptyTab={CreateSection=function() error('Parent tab unavailable') end}
     local function section(tab,name) return tryControl(name,function() return tab:CreateSection({Name=name}) end) or emptySection end
     local function tab(name,icon) return tryControl(name,function() return w:CreateTab({Name=name,Icon=icon}) end) or emptyTab end
     local function info(sec,title,body,id)
@@ -1420,20 +1176,20 @@ local function buildWindow()
         tryControl(label,function() return sec:CreateButton({Name=label,Callback=function() if isCurrent() then guarded(label,fn) end end}) end)
     end
     local function picker(sec,k)
-        guarded('Color picker '..k,function()
-            sec:CreateColorPicker({Name=k..' Color',Default=colors[k],Callback=function(v) if isCurrent() and typeof(v)=='Color3' then colors[k]=v end end})
+        tryControl('Color picker '..k,function()
+            return sec:CreateColorPicker({Name=k..' Color',Default=colors[k],Callback=function(v) if isCurrent() and typeof(v)=='Color3' then colors[k]=v end end})
         end)
     end
     local home=tab('Home','home'); local player=tab('Player','person'); local esp=tab('ESP','eye'); local survivor=tab('Survivor','shield'); local killer=tab('Killer','sword'); local world=tab('World','target'); local misc=tab('Misc','sparkles'); local settings=tab('Settings','settings')
     local s=section(home,'Profile')
     info(s,'Local profile',maskName(me.DisplayName)..' | @'..maskName(me.Name))
-    info(s,'Script Hub','Obsidian Edition V'..VERSION..' | Owner: CEN | Violence District')
+    info(s,'Script Hub','WindUI Dark V'..VERSION..' | Owner: CEN | Violence District')
     s=section(home,'Performance'); info(s,'LIVE / FPS & PING','Collecting local metrics...','performance'); info(s,'Session','Starting...','session')
     s=section(home,'Discord'); info(s,'Script Hub Community',INVITE); action(s,'Discord invite',function() notice('Discord',INVITE,true) end)
     s=section(player,'Movement'); info(s,'Speed Boost','Unavailable. Speed monitor does not modify WalkSpeed.'); info(s,'Speed Monitor','Waiting...','speed'); toggle(s,'Noclip (local test)','noclip'); info(s,'God Mode','Unavailable: no server-authorized damage API verified.')
     s=section(player,'Utilities'); toggle(s,'Anti AFK','idle'); toggle(s,'Mask own name in HUD','privacy')
     s=section(esp,'ESP settings'); slider(s,'Fill transparency','fill',.05); slider(s,'Outline transparency','outline',.05); slider(s,'Text size','text'); slider(s,'Maximum distance','espRange',5); slider(s,'Overlay budget','espLimit'); slider(s,'Refresh interval','espInterval',.02)
-    s=section(esp,'Players'); toggle(s,'Survivor ESP','Survivor'); toggle(s,'Killer ESP','Killer'); info(s,'Role recognition','With both enabled, players with unknown roles are marked in white; no role is guessed.'); toggle(s,'Nametags','names'); toggle(s,'Distance ESP','dist'); toggle(s,'Survivor items','items'); toggle(s,'Health display','health'); picker(s,'Survivor'); picker(s,'Killer')
+    s=section(esp,'Players'); info(s,'Availability','Role data and map naming are not verified for the current live game. An enabled switch is not proof that a target was found.'); toggle(s,'Survivor ESP','Survivor'); toggle(s,'Killer ESP','Killer'); info(s,'Role recognition','With both enabled, players with unknown roles are marked in white; no role is guessed.'); toggle(s,'Nametags','names'); toggle(s,'Distance ESP','dist'); toggle(s,'Survivor items','items'); toggle(s,'Health display','health'); picker(s,'Survivor'); picker(s,'Killer')
     s=section(survivor,'Survivor Main'); toggle(s,'Auto Lever (nearby prompts)','lever'); toggle(s,'Auto Skill Check (experimental)','skill'); info(s,'Skill status','Waiting...','skill'); info(s,'Lever status','Waiting...','lever')
     s=section(survivor,'Calibration'); slider(s,'Target angle offset','offset'); slider(s,'Target zone width','width'); slider(s,'Input retry','skillRetry',.05); slider(s,'Input cooldown','skillCooldown',.01); slider(s,'Lever range','leverRange'); slider(s,'Lever interval','leverInterval',.1); action(s,'Reset skill check tracking',function() resetSkill('Manual reset') end)
     s=section(survivor,'Auto Parry | Experimental'); toggle(s,'Auto Parry (dagger / touch)','parry'); info(s,'Parry status','Off','parry'); slider(s,'Parry distance','parryRange'); slider(s,'Parry cooldown (s)','parryCooldown'); action(s,'Calibrate dagger button',function() A.parry:arm() end)
@@ -1449,13 +1205,11 @@ local function buildWindow()
     s=section(misc,'Notifications'); toggle(s,'Lobby killer announcement','killerNotify'); info(s,'Killer ability notify','Unavailable: no verified ability signal.')
     s=section(misc,'Hitbox'); toggle(s,'Hitbox (Killer Only)','hitKiller'); toggle(s,'Hitbox (All Players)','hitAll'); toggle(s,'Visual-only mode (recommended)','hitVisual'); slider(s,'Hitbox size','hitSize'); slider(s,'Hitbox transparency','hitAlpha',.05); info(s,'Hitbox status','Waiting...','hitbox'); info(s,'Local test','Visual mode does not change the actual hitbox. Nonvisual mode changes only local properties, which may be ignored by the server.')
     s=section(misc,'Unavailable'); for _,n in ipairs({'Select Player to Fling','Fling Selected Player','Auto Fling Killer','Stop All Fling'}) do info(s,n,'Unavailable: not implemented.') end
-    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','Use − to minimize and SH to reopen. Stop and unload removes everything. If the menu is removed unexpectedly, all features stop.'); action(s,'Center menu',function() showWindow(); if w.Center then w:Center() end end); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
-    guarded('Menu accent picker',function() s:CreateColorPicker({Name='Menu accent',Default=accent,Callback=function(v) if isCurrent() and typeof(v)=='Color3' then accent=v; guarded('Accent',function() w:SetAccent(v) end) end end}) end)
+    s=section(settings,'Menu'); slider(s,'Menu scale','uiScale',.05); info(s,'Safe shutdown','Use − to minimize and SH to reopen. Stop and unload removes everything. If the menu is removed unexpectedly, all features stop.'); action(s,'Stop all active features',stopFeatures); action(s,'Recover failed input release',function() local ok,msg=recoverInput(); notice('Input recovery',msg,true) end)
     action(s,'Stop and unload',function() if env.ScriptHubVDStop then env.ScriptHubVDStop() end end)
-    if w.SetAccent then pcall(function() w:SetAccent(accent) end) end
     if lib.SetUIScale then pcall(function() lib:SetUIScale(S.uiScale) end) end
     showWindow()
-    assert(windowAvailable() and w.Gui.Enabled and w.Main.Visible,'Window not visible after initialization')
+    assert(windowAvailable() and w.Gui.Enabled,'WindUI not attached after initialization')
     -- Watch only this generation. Explicit unloading disconnects these first.
     local function menuRemoved(reason)
         if isCurrent() and A.uiReady then unload(reason) end
@@ -1466,10 +1220,13 @@ local function buildWindow()
             if isCurrent() and A.uiReady and not windowAvailable() then menuRemoved('Menu detached') end
         end) end)
     end
-    if #missing>0 then info(section(home,'UI compatibility'),'Some controls unavailable',table.concat(missing,', ')) end
+    if #missing>0 then
+        local report=table.concat(missing,', ')
+        warn('[Script Hub] Controls not created: '..report)
+        info(section(home,'UI compatibility'),'Some controls unavailable',report)
+    end
     A.builds=A.builds+1; A.failures=0; A.menuState='Ready'; boot.stage='Ready'; A.uiReady=true; clearBoot()
     guarded('HUD initialization',function() bindHud(A.pg) end)
-    guarded('Notifications',buildDock)
     log('INFO','Menu','Window built; safe shutdown armed')
 end
 local function requestBuild(t)
@@ -1549,7 +1306,7 @@ end
 env.ScriptHubVDStop=unload; boot.cleanup=unload
 boot.stage='Remove old windows'
 for _,child in ipairs(initialGui:GetChildren()) do if child.Name=='SH_VD_Label' then destroy(child) end end
-for _,name in ipairs({'PhantomFloating','PhantomBootError','EclipseUIWarning','SH_VD_Dock','SH_VD_Notifications','SH_VD_Native'}) do destroy(initialGui:FindFirstChild(name)) end
+for _,name in ipairs({'PhantomFloating','PhantomBootError','EclipseUIWarning','SH_VD_Dock','SH_VD_Notifications','SH_VD_Native','SH_VD_Startup','ObsidianUI'}) do destroy(initialGui:FindFirstChild(name)) end
 requestBuild(now())
 if not A.alive or not A.uiReady then return end
 boot.stage='Connect runtime'
