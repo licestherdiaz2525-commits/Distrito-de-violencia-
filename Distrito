@@ -444,7 +444,10 @@ local function manualPress(s,source)
         local pos=(now-s.startAt)/s.duration
         local delta=math.abs(pos-s.center)
         finish(pos>1 and 'miss' or delta<=s.perfect and 'perfect' or delta<=s.normal and 'normal' or 'miss')
-    else finish(now-s.startAt<=s.duration*.65 and 'perfect' or 'normal') end
+    else
+        local elapsed=now-s.startAt
+        if elapsed>s.duration then finish('miss') else finish(elapsed<=s.duration*.65 and 'perfect' or 'normal') end
+    end
 end
 local function addPractice(parent,mode)
     cancelPractice()
@@ -481,7 +484,8 @@ local function layout()
     if sz.X<=0 or sz.Y<=0 then return end
     local small=math.min(sz.X,sz.Y)<450
     local factor=({1,.85,1.1})[settings.scale] or 1
-    panel.Size=UDim2.fromOffset(math.min(sz.X*.96,sz.X*(small and .88 or .73)*factor,720),math.min(sz.Y*.95,sz.Y*(small and .88 or .78)*factor,560))
+    local panelWidth=math.min(sz.X*.96,math.max(220,sz.X*(small and .88 or .73)*factor),720)
+    panel.Size=UDim2.fromOffset(panelWidth,math.min(sz.Y*.95,sz.Y*(small and .88 or .78)*factor,560))
     title.Position=UDim2.fromOffset(12,4); title.Size=UDim2.new(1,-60,0,24)
     sub.Position=UDim2.fromOffset(12,27); sub.Size=UDim2.new(1,-60,0,14)
     close.Position=UDim2.new(1,-44,0,5); close.Size=UDim2.fromOffset(36,36)
@@ -489,7 +493,7 @@ local function layout()
     if useRayfield then
         scroll.Position=UDim2.fromOffset(10,52); scroll.Size=UDim2.new(1,-20,1,-60)
     else
-        local sidebar=math.clamp(math.floor(panel.AbsoluteSize.X*.29),82,138)
+        local sidebar=panelWidth<260 and 64 or math.clamp(math.floor(panelWidth*.29),82,138)
         tabs.Position=UDim2.fromOffset(8,51); tabs.Size=UDim2.new(0,sidebar,1,-59)
         scroll.Position=UDim2.fromOffset(sidebar+16,51); scroll.Size=UDim2.new(1,-sidebar-24,1,-59)
     end
@@ -635,9 +639,9 @@ if Rayfield then
     local window
     local function setupRayfield()
         window = Rayfield:CreateWindow({
-            name='Script Hub', subtitle='Violence District | V12.1.4 | CEN',
-            theme='amethyst', sidebarLayout=true,
-            configuration={autoSave=false,autoLoad=false}
+            name='Script Hub | CEN', subtitle='V12.1.4 | Rayfield Gen 2',
+            sidebarLayout=true, theme='amethyst',
+            configuration={autoSave=false,autoLoad=false,fileName='CEN_Hub_V12'}
         })
         local function hidePractice()
             if not useRayfield then return end
@@ -660,7 +664,10 @@ if Rayfield then
             window:Hide()
             ui.Enabled=true
         end
-        local function tab(name) return window:CreateTab({name=name}) end
+        local tabIcons={Home='house',['Skill Check']='target',Survivor='shield',Killer='swords',Visuals='eye',Device='smartphone',Performance='gauge',Diagnostics='activity',Settings='settings'}
+        local function tab(name)
+            return window:CreateTab({name=name,icon=tabIcons[name] or 'settings'})
+        end
         local function text(t,name,body) return t:CreateText({name=name,text=body}) end
         local function buttonRF(t,name,fn)
             return t:CreateButton({name=name,callback=function()
