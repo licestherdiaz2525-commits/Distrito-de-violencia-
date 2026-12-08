@@ -1,4 +1,4 @@
--- Script Hub | Violence District V11.6 | Rayfield Gen2
+-- Script Hub | Violence District V12.1 | Rayfield Gen2
 -- Community GUI schema is provisional; actual Roblox device tests required.
 -- BEGIN PURE CORE
 local Skill = {}
@@ -299,7 +299,7 @@ local function showStartup()
         if editable then pcall(function() editable:Destroy() end); editable=nil end
     end
     local veil=make('Frame',logoFrame,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(13,10,23),BorderSizePixel=0,ZIndex=4})
-    local subtitle=label(intro,'ECLIPSE  /  V11.6',UDim2.fromScale(.08,.71),UDim2.fromScale(.84,.07),15,white,Enum.Font.GothamMedium)
+    local subtitle=label(intro,'ECLIPSE  /  V12.1',UDim2.fromScale(.08,.71),UDim2.fromScale(.84,.07),15,white,Enum.Font.GothamMedium)
     local status=label(intro,'INITIALIZING',UDim2.fromScale(.08,.80),UDim2.fromScale(.68,.055),12,muted)
     status.TextXAlignment=Enum.TextXAlignment.Left
     local percent=label(intro,'00%',UDim2.fromScale(.77,.80),UDim2.fromScale(.15,.055),13,white)
@@ -510,7 +510,7 @@ if not authorized then return end
 
 local loaded,Rayfield=pcall(function() return loadstring(game:HttpGet('https://sirius.menu/gen2'))() end)
 if not loaded or not Rayfield then warn('Script Hub: Rayfield Gen2 unavailable'); return end
-local Window=Rayfield:CreateWindow({name='Script Hub',subtitle='Violence District | V11.9',sidebarLayout=true,theme='cobalt',configuration={autoSave=true,autoLoad=true,fileName='SH_VD_V11'}})
+local Window=Rayfield:CreateWindow({name='Script Hub',subtitle='Violence District | V12.1',sidebarLayout=true,theme='cobalt',configuration={autoSave=true,autoLoad=true,fileName='SH_VD_V11'}})
 local active=true
 local connections={}
 local cfg={skill=false, mode='Auto', center=109, half=7, normalEnabled=true, normalConfirmed=false, normalOffset=20, normalHalf=12, guard=1, delay=0, inset=true, autoInteract=false, jump=50, bright=false, fog=false, fov=70, fovEnabled=false, killer=false, survivor=false, generator=false, hook=false, pallet=false, window=false, gate=false, distance=true, fps=false}
@@ -526,6 +526,46 @@ local function bind(signal,fn)
     end)
     connections[#connections+1]=c; return c
 end
+-- Responsive layout: classify available viewport, not personal hardware identifiers.
+local function screenProfile()
+    local cam=workspace.CurrentCamera
+    local v=cam and cam.ViewportSize
+    if not v or v.X<=0 or v.Y<=0 then return 'Unknown',nil end
+    local short,long=math.min(v.X,v.Y),math.max(v.X,v.Y)
+    if not UIS.TouchEnabled then return 'Desktop / non-touch',v end
+    if short<600 or long/short>1.8 then return 'Compact touch',v end
+    return 'Large touch',v
+end
+local uiScale,uiScaleValue,lastViewport,lastProfile=nil,1,nil,nil
+local manualScale=0
+local function resizeHub()
+    local profile,v=screenProfile()
+    local main=Window.main
+    if not v or typeof(main)~='Instance' or not main:IsA('GuiObject') or not main.Parent then return end
+    local base=Window.size
+    local w=typeof(base)=='UDim2' and base.X.Offset or main.Size.X.Offset
+    local h=typeof(base)=='UDim2' and base.Y.Offset or main.Size.Y.Offset
+    if w<=0 or h<=0 then return end
+    local maxW,maxH=1,1
+    if profile=='Compact touch' then maxW,maxH=.78,.74
+    elseif profile=='Large touch' then maxW,maxH=.88,.84
+    else maxW,maxH=.94,.90 end
+    local limit=math.min(1,v.X*maxW/w,v.Y*maxH/h)
+    local desired=math.max(.1, math.min(limit,manualScale>0 and manualScale or 1))
+    if not uiScale or uiScale.Parent~=main then
+        uiScale=Instance.new('UIScale'); uiScale.Name='SH_ResponsiveScale'; uiScale.Parent=main
+    end
+    if math.abs(uiScale.Scale-desired)>.002 then uiScale.Scale=desired end
+    uiScaleValue=desired
+    if lastViewport and (lastViewport~=v or lastProfile~=profile) then main.Position=UDim2.fromScale(.5,.5) end
+    lastViewport,lastProfile=v,profile
+end
+local responsiveTime=0
+bind(RunService.Heartbeat,function(dt)
+    responsiveTime=responsiveTime+dt
+    if responsiveTime>=.25 then responsiveTime=0; resizeHub() end
+end)
+resizeHub()
 local function notify(title,content) pcall(function() Window:Notify({title=title,content=content,duration=4}) end) end
 local function section(tab,name) return tab:CreateSection({name=name}) end
 local function toggle(tab,name,flag,default,fn) return tab:CreateToggle({name=name,flag=flag,value=default,callback=fn}) end
@@ -547,6 +587,12 @@ local function visible(obj)
 end
 local function mode()
     if cfg.mode~='Auto' then return cfg.mode end
+    local okPref,pref=pcall(function() return tostring(UIS.PreferredInput) end)
+    if okPref then
+        if pref:find('Touch',1,true) then return 'Touch' end
+        if pref:find('Gamepad',1,true) then return 'Controller' end
+        if pref:find('KeyboardAndMouse',1,true) then return 'Keyboard' end
+    end
     return Core.device(UIS:GetLastInputType(),UIS.TouchEnabled,UIS.KeyboardEnabled,UIS.GamepadEnabled)
 end
 local function getSkill()
@@ -558,41 +604,118 @@ local function getSkill()
     if not line or not goal or not line:IsA('GuiObject') or not goal:IsA('GuiObject') then return nil end
     return frame,line,goal
 end
+-- V12.1: bounded mobile control discovery and independent input diagnostics.
+local touchStatus='Not inspected'
+local touchTrace={down=0,up=0,failed=0,confirmed=0,last='Not tested',test='Not run'}
+local cachedTouch=nil
+local lastTouchScan=-math.huge
+local function usableControl(obj)
+    return obj and obj:IsA('GuiObject') and visible(obj) and obj.AbsoluteSize.X>0 and obj.AbsoluteSize.Y>0
+end
+local names={check=true,skillcheck=true,skillcheckbutton=true,checkbutton=true,skillcheckaction=true,actioncheck=true}
 local function getTouch()
-    local obj=path(pg,{'Survivor-mob','Controls','action','check'})
-    if obj and obj:IsA('GuiObject') and visible(obj) and obj.AbsoluteSize.X>0 and obj.AbsoluteSize.Y>0 then return obj end
+    local controls=path(pg,{'Survivor-mob','Controls'})
+    local obj=path(controls,{'action','check'})
+    if usableControl(obj) then touchStatus='Known control found'; return obj end
+    if usableControl(cachedTouch) then return cachedTouch end
+    if os.clock()-lastTouchScan<.20 then return nil end
+    lastTouchScan=os.clock(); cachedTouch=nil
+    local candidates={}
+    for _,screen in ipairs(pg:GetChildren()) do
+        local n=norm(screen.Name)
+        -- Only look in game mobile/survivor or skill-check interfaces.
+        if screen:IsA('ScreenGui') and screen.Enabled and (screen== (controls and controls:FindFirstAncestorWhichIsA('ScreenGui')) or n:find('survivor',1,true) or n:find('mobile',1,true) or n:find('skillcheck',1,true)) then
+            for _,child in ipairs(screen:GetDescendants()) do
+                if child:IsA('GuiButton') and usableControl(child) and names[norm(child.Name)] then
+                    candidates[#candidates+1]=child
+                end
+            end
+        end
+    end
+    if #candidates==1 then cachedTouch=candidates[1]; touchStatus='Named control found: '..cachedTouch.Name; return cachedTouch end
+    touchStatus=#candidates>1 and 'Ambiguous controls; no automatic tap' or 'No visible skill control'
     return nil
 end
+local function pointForTouch(touch)
+    if not usableControl(touch) then return nil,nil,'Touch button unavailable' end
+    local p,s=touch.AbsolutePosition,touch.AbsoluteSize
+    local ix,iy=0,0
+    local screen=touch:FindFirstAncestorWhichIsA('ScreenGui')
+    if cfg.inset and not (screen and screen.IgnoreGuiInset) then local inset=GuiService:GetGuiInset(); ix,iy=inset.X,inset.Y end
+    local camera=workspace.CurrentCamera
+    if not camera then return nil,nil,'Camera unavailable' end
+    local x,y=Skill.touchPoint(p.X,p.Y,s.X,s.Y,ix,iy,camera.ViewportSize.X,camera.ViewportSize.Y)
+    if not x then return nil,nil,'Touch outside viewport' end
+    return x,y
+end
 local inputBusy=false
-local function inputAction(kind, skillAction)
+local nextTouchId=4198
+local function inputAction(kind, skillAction, override, finished)
     if inputBusy then return false,'Input busy' end
     if not VIM then return false,'VirtualInputManager unavailable' end
     local touch,key,x,y
     if kind=='Touch' then
-        if skillAction then touch=getTouch() end
+        touch=override or (skillAction and getTouch())
         if not touch then return false,'Touch button not found' end
-        local p,s=touch.AbsolutePosition,touch.AbsoluteSize
-        local ix,iy=0,0
-        local screen=touch:FindFirstAncestorWhichIsA('ScreenGui')
-        if cfg.inset and not (screen and screen.IgnoreGuiInset) then local inset=GuiService:GetGuiInset(); ix,iy=inset.X,inset.Y end
-        local camera=workspace.CurrentCamera
-        if not camera then return false,'Camera unavailable' end
-        x,y=Skill.touchPoint(p.X,p.Y,s.X,s.Y,ix,iy,camera.ViewportSize.X,camera.ViewportSize.Y)
-        if not x then return false,'Touch outside viewport' end
+        local err; x,y,err=pointForTouch(touch)
+        if not x then return false,err end
     elseif kind=='Controller' then
-        -- Game-specific gamepad mapping is not verified. Do not guess/send a key.
         return false,'Controller binding unverified; use keyboard or touch'
     else key=skillAction and Enum.KeyCode.Space or Enum.KeyCode.E end
     inputBusy=true
-    local success,err=pcall(function()
-        if touch then VIM:SendTouchEvent(4198,0,x,y) else VIM:SendKeyEvent(true,key,false,game) end
+    nextTouchId=nextTouchId%9999+1
+    local touchId=nextTouchId
+    local okDown,errDown=pcall(function()
+        if touch then VIM:SendTouchEvent(touchId,0,x,y) else VIM:SendKeyEvent(true,key,false,game) end
     end)
-    if not success then inputBusy=false; return false,tostring(err) end
-    task.defer(function()
-        pcall(function() if touch then VIM:SendTouchEvent(4198,2,x,y) else VIM:SendKeyEvent(false,key,false,game) end end)
+    if not okDown then
+        inputBusy=false; touchTrace.failed=touchTrace.failed+1; touchTrace.last='Press rejected: '..tostring(errDown)
+        return false,touchTrace.last
+    end
+    if touch then touchTrace.down=touchTrace.down+1 end
+    touchTrace.last='Press sent; waiting for release'
+    task.delay(.045,function()
+        local okUp,errUp=pcall(function()
+            if touch then VIM:SendTouchEvent(touchId,2,x,y) else VIM:SendKeyEvent(false,key,false,game) end
+        end)
         inputBusy=false
+        if okUp then
+            if touch then touchTrace.up=touchTrace.up+1 end
+            touchTrace.last='Press and release returned without error; game result unverified'
+        else
+            touchTrace.failed=touchTrace.failed+1; touchTrace.last='Release rejected: '..tostring(errUp)
+        end
+        if finished then finished(okUp,touchTrace.last) end
     end)
     return true
+end
+-- Test only the hub's own button, not a live game action.
+local testGui=nil
+local function testTouch()
+    if testGui and testGui.Parent then testGui:Destroy() end
+    local gui=Instance.new('ScreenGui'); gui.Name='SH_TouchDiagnostic'; gui.IgnoreGuiInset=true; gui.ResetOnSpawn=false; gui.DisplayOrder=12000; gui.Parent=pg; testGui=gui
+    local panel=Instance.new('Frame'); panel.AnchorPoint=Vector2.new(.5,.5); panel.Position=UDim2.fromScale(.5,.5); panel.Size=UDim2.fromScale(.58,.56); panel.BackgroundColor3=Color3.fromRGB(20,24,34); panel.Parent=gui
+    local target=Instance.new('TextButton'); target.AnchorPoint=Vector2.new(.5,.5); target.Position=UDim2.fromScale(.5,.5); target.Size=UDim2.fromScale(.65,.32); target.Text='Touch test'; target.TextScaled=true; target.TextColor3=Color3.new(1,1,1); target.BackgroundColor3=Color3.fromRGB(30,115,75); target.Parent=panel
+    local info=Instance.new('TextLabel'); info.Size=UDim2.fromScale(1,.27); info.Position=UDim2.fromScale(0,.69); info.BackgroundTransparency=1; info.TextColor3=Color3.new(1,1,1); info.TextWrapped=true; info.TextScaled=true; info.Text='Testing virtual input. Do not touch.'; info.Parent=panel
+    local armed=false; local confirmed=false
+    target.Activated:Connect(function()
+        if armed and not confirmed then confirmed=true; touchTrace.confirmed=touchTrace.confirmed+1; touchTrace.test='Own button activated (virtual test window)'; info.Text=touchTrace.test end
+    end)
+    touchTrace.test='Pending'
+    task.delay(.65,function()
+        if not active or not gui.Parent then return end
+        armed=true
+        local okSend,err=inputAction('Touch',true,target,function(okUp,message)
+            if not gui.Parent then return end
+            if not okUp then touchTrace.test=message; info.Text=message end
+        end)
+        if not okSend then touchTrace.test=err; info.Text=err end
+        task.delay(.6,function()
+            armed=false
+            if gui.Parent and okSend and not confirmed and touchTrace.test=='Pending' then touchTrace.test='No button activation received'; info.Text=touchTrace.test end
+        end)
+    end)
+    task.delay(3.2,function() if gui.Parent then gui:Destroy() end; if testGui==gui then testGui=nil end end)
 end
 local state=Skill.new()
 local currentFrame=nil
@@ -600,6 +723,7 @@ local function clearSkill()
     Skill.reset(state); currentFrame=nil
 end
 local function tickSkill()
+    if testGui and testGui.Parent then stats.status='Touch diagnostic running'; return end
     local frame,line,goal=getSkill()
     if not frame then
         if currentFrame and not state.sent then stats.missed=stats.missed+1 end
@@ -608,16 +732,21 @@ local function tickSkill()
     if frame~=currentFrame then clearSkill(); currentFrame=frame; stats.observed=stats.observed+1 end
     if not cfg.skill then stats.status='Disabled'; return end
     stats.device=mode()
+    if cfg.mode=='Auto' and UIS.TouchEnabled and getTouch() then stats.device='Touch' end
+    if stats.device=='Touch' and not getTouch() then stats.status=touchStatus; return end
     if state.sent then return end
     stats.status='Tracking needle'
     local send,choice=Skill.step(state,true,line.Rotation,goal.Rotation+cfg.center,cfg.half,os.clock(),cfg.delay/1000,{enabled=cfg.normalEnabled,confirmed=cfg.normalConfirmed,offset=cfg.normalOffset,half=cfg.normalHalf,guard=cfg.guard})
     if send then
-        local success,err=inputAction(stats.device,true)
-        if success then
-            stats.attempts=stats.attempts+1
-            if choice=='Perfect' then stats.perfectAttempts=stats.perfectAttempts+1 else stats.normalAttempts=stats.normalAttempts+1 end
-            stats.status=choice..' input attempted; result unverified'
-        else stats.errors=stats.errors+1; stats.status=tostring(err); warn('Script Hub: '..stats.status) end
+        local success,err=inputAction(stats.device,true,nil,function(okUp,message)
+            if not active then return end
+            if okUp then
+                stats.attempts=stats.attempts+1
+                if choice=='Perfect' then stats.perfectAttempts=stats.perfectAttempts+1 else stats.normalAttempts=stats.normalAttempts+1 end
+                stats.status=choice..' input completed locally; result unverified'
+            else stats.errors=stats.errors+1; stats.status=message end
+        end)
+        if not success then stats.errors=stats.errors+1; stats.status=tostring(err); warn('Script Hub: '..stats.status) end
     end
 end
 local auto=Window:CreateTab({name='Skill Check',icon='zap'})
@@ -654,7 +783,7 @@ bind(RunService.RenderStepped,function(dt)
     if not active then return end
     if dt>0 then stats.fps=stats.fps==0 and 1/dt or stats.fps*0.95+0.05/dt end
     tickSkill()
-    if cfg.autoInteract and mode()=='Keyboard' and not currentFrame and os.clock()-lastInteract>=0.25 then
+    if cfg.autoInteract and not (testGui and testGui.Parent) and mode()=='Keyboard' and not currentFrame and os.clock()-lastInteract>=0.25 then
         lastInteract=os.clock(); inputAction('Keyboard',false)
     end
 end)
@@ -745,6 +874,10 @@ bind(RunService.Heartbeat,function(dt) espTime=espTime+dt; if active and espTime
 
 local settings=Window:CreateTab({name='Settings',icon='settings'})
 section(settings,'System')
+section(settings,'Responsive menu')
+slider(settings,'Menu scale limit (0 = Auto)','SH_MenuScale',0,100,0,function(v) manualScale=v/100; resizeHub() end)
+button(settings,'Automatic menu size',function() manualScale=0; pcall(function() Window:Set('SH_MenuScale',0) end); resizeHub() end)
+section(settings,'System utilities')
 button(settings,'FPS / device report',function() local c=workspace.CurrentCamera; local s=c and c.ViewportSize; notify('System',string.format('FPS %.0f | %s | %s',stats.fps,mode(),s and tostring(s) or '?')) end)
 button(settings,'Rescan objects',function() candidates={}; for _,o in ipairs(workspace:GetDescendants()) do register(o) end; notify('Visuals','Object rescan complete') end)
 button(settings,'Restore player / graphics',function()
@@ -782,6 +915,12 @@ local function deviceReport()
     local inset=GuiService:GetGuiInset()
     return table.concat({
         'Input: '..mode(),
+        'Display profile: '..screenProfile(),
+        'Menu scale: '..string.format('%.0f%%',uiScaleValue*100),
+        'Touch control: '..touchStatus,
+        'Touch test: '..touchTrace.test,
+        'Touch down / up / errors: '..touchTrace.down..' / '..touchTrace.up..' / '..touchTrace.failed,
+        'Last input detail: '..touchTrace.last,
         'Last input: '..tostring(UIS:GetLastInputType()),
         'Touch: '..tostring(UIS.TouchEnabled),
         'Keyboard: '..tostring(UIS.KeyboardEnabled),
@@ -809,6 +948,8 @@ local function skillReport()
         'Normal offset / half width: '..cfg.normalOffset..' / '..cfg.normalHalf,
         'Safety margin: '..cfg.guard,
         'Input errors: '..stats.errors,
+        'Touch test: '..touchTrace.test,
+        'Last input detail: '..touchTrace.last,
         'Prompts closed without input: '..stats.missed,
         'Target offset: '..cfg.center,
         'Target half width: '..cfg.half,
@@ -834,6 +975,7 @@ local function showReport(name,report)
 end
 local diag=Window:CreateTab({name='Diagnostics',icon='activity'})
 section(diag,'Status and inspection')
+button(diag,'Test mobile touch on hub button',testTouch)
 button(diag,'Device capabilities',function() showReport('Device',deviceReport()) end)
 button(diag,'Performance report',function() showReport('Performance',performanceReport()) end)
 button(diag,'Skill check report',function() showReport('Skill Check',skillReport()) end)
@@ -1058,9 +1200,10 @@ end)
 local oldCleanup=env.ScriptHubVDCleanup
 local function extendedCleanup()
     closePractice()
+    if testGui and testGui.Parent then testGui:Destroy() end
     if oldCleanup then oldCleanup() end
     if env.ScriptHubVDCleanup==extendedCleanup then env.ScriptHubVDCleanup=nil end
 end
 env.ScriptHubVDCleanup=extendedCleanup
 
-notify('Bienvenido a Script Hub','Acceso verificado. Eclipse Edition V11.9.')
+notify('Bienvenido a Script Hub','Acceso verificado. Eclipse Edition V12.1.')
