@@ -292,108 +292,326 @@ if not showStartup() then return end
 
 showWelcome()
 
--- Standalone visual interface. No virtual input, game automation or remote calls.
-local UIS = game:GetService('UserInputService')
-local RunService = game:GetService('RunService')
-local old = pg:FindFirstChild('CENVisualMenu')
+-- Local training and interface tools only. No interaction with other game objects or inputs.
+local UIS=game:GetService('UserInputService')
+local RS=game:GetService('RunService')
+local GuiService=game:GetService('GuiService')
+local old=pg:FindFirstChild('CENVisualMenu')
 if old then old:Destroy() end
-local ui = make('ScreenGui',pg,{Name='CENVisualMenu',ResetOnSpawn=false,DisplayOrder=20,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
-ui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
-local area = make('Frame',ui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
-local panel = make('Frame',area,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=Color3.fromRGB(17,13,28),BorderSizePixel=0,ClipsDescendants=true})
-round(panel,18)
-local purple = Color3.fromRGB(165,105,255)
-local white = Color3.fromRGB(245,243,255)
-local muted = Color3.fromRGB(190,181,209)
-local green = Color3.fromRGB(94,255,166)
-local stroke = make('UIStroke',panel,{Color=purple,Thickness=1.4,Transparency=.25})
-local function txt(parent,caption,sz,color)
-    return make('TextLabel',parent,{Text=caption,TextColor3=color or white,TextSize=sz,Font=Enum.Font.GothamMedium,BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+local store=pg:FindFirstChild('CENTrainingPreferences')
+if not store then store=make('Folder',pg,{Name='CENTrainingPreferences'}) end
+local function get(k,default)
+    local v=store:GetAttribute(k)
+    if typeof(v)==typeof(default) then return v end
+    return default
 end
-local header=txt(panel,'SCRIPT HUB',20,white)
-header.Font=Enum.Font.GothamBold
-local subtitle=txt(panel,'CEN / V12.1.4',10,muted)
-local close=make('TextButton',panel,{Text='×',TextSize=26,Font=Enum.Font.GothamMedium,TextColor3=white,BackgroundColor3=Color3.fromRGB(45,35,65),BorderSizePixel=0,AutoButtonColor=true,Selectable=true})
-round(close,10)
-local scroll=make('ScrollingFrame',panel,{BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=purple,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y})
-local padding=make('UIPadding',scroll,{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,10),PaddingLeft=UDim.new(0,2),PaddingRight=UDim.new(0,8)})
-local layoutList=make('UIListLayout',scroll,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
-local n=0
-local function order(obj) n=n+1; obj.LayoutOrder=n; return obj end
-local function info(s)
-    local t=order(txt(scroll,s,13,muted))
-    t.Size=UDim2.new(1,0,0,38); t.AutomaticSize=Enum.AutomaticSize.Y
+local settings={scale=get('scale',1),font=get('font',1),brightness=get('brightness',1),color=get('color',1),low=get('low',false),fov=get('fov',70),difficulty=get('difficulty',2),autosave=get('autosave',true)}
+local defaults={scale=1,font=1,brightness=1,color=1,low=false,fov=70,difficulty=2,autosave=true}
+local function save()
+    for k,v in pairs(settings) do store:SetAttribute(k,v) end
+end
+local function changed() if settings.autosave then save() end end
+local colors={Color3.fromRGB(165,105,255),Color3.fromRGB(67,164,255),Color3.fromRGB(60,221,154)}
+local white=Color3.fromRGB(245,243,255)
+local muted=Color3.fromRGB(190,181,209)
+local green=Color3.fromRGB(73,238,151)
+local red=Color3.fromRGB(255,91,110)
+local ui=make('ScreenGui',pg,{Name='CENVisualMenu',ResetOnSpawn=false,DisplayOrder=20,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+ui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
+local area=make('Frame',ui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
+local panel=make('Frame',area,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=Color3.fromRGB(17,13,28),BorderSizePixel=0,ClipsDescendants=true})
+round(panel,16)
+local stroke=make('UIStroke',panel,{Color=colors[1],Thickness=1.3})
+local connections={}
+local running=true
+local errors=0
+local function bind(signal,fn)
+    local c=signal:Connect(function(...)
+        if not running then return end
+        local ok,err=pcall(fn,...)
+        if not ok then errors=errors+1; if errors<=5 then warn('[CEN Training]',err) end end
+    end)
+    connections[#connections+1]=c
+    return c
+end
+local function label(parent,text,size,color)
+    return make('TextLabel',parent,{Text=text,TextSize=size,TextColor3=color or white,Font=Enum.Font.GothamMedium,BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+end
+local title=label(panel,'SCRIPT HUB',20); title.Font=Enum.Font.GothamBold
+local sub=label(panel,'VIOLENCE DISTRICT / TRAINING / V12.1.4',10,muted)
+local close=make('TextButton',panel,{Text='×',TextSize=24,TextColor3=white,BackgroundColor3=Color3.fromRGB(44,34,60),BorderSizePixel=0,Selectable=true}); round(close,8)
+local tabs=make('ScrollingFrame',panel,{BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3})
+make('UIListLayout',tabs,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+local scroll=make('ScrollingFrame',panel,{BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=4,ScrollBarImageColor3=colors[1]})
+local holder=make('Frame',scroll,{Size=UDim2.new(1,-9,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
+make('UIListLayout',holder,{Padding=UDim.new(0,7),SortOrder=Enum.SortOrder.LayoutOrder})
+local pages={}
+local page='Inicio'
+local order=0
+local frameStats={fps=0,min=nil,max=0,frames=0,elapsed=0,samples=0}
+local touches=0
+local lastInput=UIS:GetLastInputType().Name
+local screenText,perfText,inputText,statText
+local roundState=nil
+local practiceUi=nil
+local totals={attempts=0,perfect=0,normal=0,miss=0,reaction=0,reactionN=0}
+local perMode={}
+local modes={
+    {name='Skill Check',group='Skill Check',type='timing',duration=1.7,perfect=.055,normal=.13,desc='Pulsa en la zona roja; la zona contigua vale un acierto normal.'},
+    {name='Parry',group='Superviviente',type='reaction',duration=.85,desc='Espera el aviso verde y responde. No pulses antes.'},
+    {name='Pallet Timing',group='Superviviente',type='timing',duration=1.3,perfect=.065,normal=.16,desc='Practica el momento de soltar una barrera virtual.'},
+    {name='Window Vault',group='Superviviente',type='timing',duration=1.4,perfect=.07,normal=.17,desc='Practica el ritmo de un salto de ventana simulado.'},
+    {name='Generator Repair',group='Superviviente',type='timing',duration=1.8,perfect=.065,normal=.16,desc='Practica una ventana de reparación simulada.'},
+    {name='Healing',group='Superviviente',type='timing',duration=2.1,perfect=.08,normal=.19,desc='Practica el tiempo de una curación simulada.'},
+    {name='Chase Training',group='Superviviente',type='target',duration=2.2,desc='Toca el objetivo móvil de esta interfaz.'},
+    {name='Attack Timing',group='Asesino',type='timing',duration=1.2,perfect=.065,normal=.15,desc='Practica una ventana de ataque virtual.'},
+    {name='Target Tracking',group='Asesino',type='target',duration=2.3,desc='Sigue un objetivo geométrico dentro del panel.'},
+    {name='Cooldown Practice',group='Asesino',type='reaction',duration=.9,desc='Espera hasta que el temporizador simulado termine.'},
+    {name='Hit Accuracy',group='Asesino',type='target',duration=1.8,desc='Pulsa el objetivo de práctica antes de que desaparezca.'}
+}
+local difficultyNames={'Fácil','Normal','Difícil'}
+local function statsString()
+    local hit=totals.perfect+totals.normal
+    return string.format('Intentos: %d  |  Perfectos: %d  |  Normales: %d  |  Fallos: %d\nPrecisión: %.1f%%  |  Reacción media: %s',totals.attempts,totals.perfect,totals.normal,totals.miss,totals.attempts>0 and hit/totals.attempts*100 or 0,totals.reactionN>0 and string.format('%.0f ms',totals.reaction/totals.reactionN*1000) or '--')
+end
+local function updateStats() if statText and statText.Parent then statText.Text=statsString() end end
+local function finish(result,rt)
+    local s=roundState
+    if not s or s.phase=='done' then return end
+    s.phase='done'
+    totals.attempts=totals.attempts+1
+    totals[result]=totals[result]+1
+    local m=perMode[s.mode.name] or {perfect=0,normal=0,miss=0}; perMode[s.mode.name]=m; m[result]=m[result]+1
+    if rt then totals.reaction=totals.reaction+rt; totals.reactionN=totals.reactionN+1 end
+    s.result.Text=result=='perfect' and 'PERFECTO' or result=='normal' and 'ACIERTO NORMAL' or 'FALLO'
+    s.result.TextColor3=result=='miss' and red or green
+    s.hit.Visible=false; s.hit.Active=false
+    s.start.Visible=true; s.start.Text='Repetir práctica'
+    if UIS:GetLastInputType().Name:find('Gamepad',1,true) then GuiService.SelectedObject=s.start end
+    updateStats()
+end
+local function cancelPractice()
+    roundState=nil
+    if practiceUi then practiceUi:Destroy(); practiceUi=nil end
+end
+local function initRound(s)
+    if not s or roundState~=s then return end
+    local d=math.clamp(settings.difficulty,1,3)
+    s.duration=s.mode.duration*({1.35,1,.75})[d]
+    s.center=.37+math.random()*.30
+    s.perfect=(s.mode.perfect or .06)*({1.3,1,.75})[d]
+    s.normal=(s.mode.normal or .15)*({1.2,1,.8})[d]
+    s.readyAt=os.clock()+.6+math.random()*1.2
+    s.startAt=os.clock(); s.phase='running'
+    s.result.Text='En curso'; s.result.TextColor3=muted
+    s.start.Visible=false
+    s.hit.Visible=true; s.hit.Active=true
+    s.track.Visible=s.mode.type=='timing'
+    s.hit.Text=s.mode.type=='reaction' and 'ESPERA' or s.mode.type=='target' and '●' or 'PULSAR / SPACE / A'
+    s.hit.BackgroundColor3=colors[settings.color] or colors[1]
+    if s.mode.type=='reaction' then s.hit.BackgroundColor3=Color3.fromRGB(69,46,48) end
+    s.normalZone.Position=UDim2.fromScale(math.max(0,s.center-s.normal),0); s.normalZone.Size=UDim2.fromScale(s.normal*2,1)
+    s.perfectZone.Position=UDim2.fromScale(s.center-s.perfect,0); s.perfectZone.Size=UDim2.fromScale(s.perfect*2,1)
+    s.needle.Position=UDim2.fromScale(0,0)
+    if s.mode.type=='target' then s.hit.Size=UDim2.fromScale(.20,.36); s.hit.Position=UDim2.fromScale(.40,.25) else s.hit.Size=UDim2.new(1,-16,0,48); s.hit.Position=UDim2.new(0,8,1,-54) end
+    if UIS:GetLastInputType().Name:find('Gamepad',1,true) then GuiService.SelectedObject=s.hit end
+end
+local function manualPress(s,source)
+    if not s or s~=roundState or s.phase~='running' then return end
+    if s.mode.type=='target' and source~='button' then return end
+    local now=os.clock()
+    if s.mode.type=='reaction' then
+        if now<s.readyAt then finish('miss') else
+            local rt=now-s.readyAt
+            if rt>s.duration then finish('miss') else finish(rt<=.3 and 'perfect' or 'normal',rt) end
+        end
+    elseif s.mode.type=='timing' then
+        local pos=(now-s.startAt)/s.duration
+        local delta=math.abs(pos-s.center)
+        finish(pos>1 and 'miss' or delta<=s.perfect and 'perfect' or delta<=s.normal and 'normal' or 'miss')
+    else finish(now-s.startAt<=s.duration*.65 and 'perfect' or 'normal') end
+end
+local function addPractice(parent,mode)
+    cancelPractice()
+    local card=make('Frame',parent,{Size=UDim2.new(1,0,0,186),BackgroundColor3=Color3.fromRGB(29,24,43),BorderSizePixel=0}); round(card,10)
+    practiceUi=card
+    local s={mode=mode,phase='idle'}; roundState=s
+    local desc=label(card,mode.desc,13,muted); desc.Position=UDim2.fromOffset(8,4); desc.Size=UDim2.new(1,-16,0,45)
+    s.result=label(card,'Pulsa comenzar',14); s.result.Position=UDim2.fromOffset(8,50); s.result.Size=UDim2.new(1,-16,0,24)
+    s.track=make('Frame',card,{Position=UDim2.fromOffset(8,80),Size=UDim2.new(1,-16,0,18),BackgroundColor3=Color3.fromRGB(79,70,90),BorderSizePixel=0,Visible=false,ClipsDescendants=true}); round(s.track,5)
+    s.normalZone=make('Frame',s.track,{BackgroundColor3=Color3.fromRGB(35,143,98),BorderSizePixel=0})
+    s.perfectZone=make('Frame',s.track,{BackgroundColor3=red,BorderSizePixel=0})
+    s.needle=make('Frame',s.track,{Size=UDim2.new(0,3,1,0),BackgroundColor3=white,BorderSizePixel=0,ZIndex=4})
+    s.hit=make('TextButton',card,{Visible=false,Text='PULSAR',TextColor3=white,TextSize=15,Font=Enum.Font.GothamBold,BorderSizePixel=0,Selectable=true,ZIndex=3}); round(s.hit,10)
+    s.start=make('TextButton',card,{Position=UDim2.new(0,8,1,-54),Size=UDim2.new(1,-16,0,48),Text='Comenzar práctica',TextColor3=white,TextSize=15,Font=Enum.Font.GothamBold,BackgroundColor3=colors[settings.color] or colors[1],BorderSizePixel=0,Selectable=true}); round(s.start,10)
+    s.start.Activated:Connect(function() initRound(s) end)
+    s.hit.Activated:Connect(function() manualPress(s,'button') end)
+end
+local function row(text,heading)
+    order=order+1
+    local t=label(holder,text,heading and 16 or 13,heading and white or muted)
+    t.Size=UDim2.new(1,0,0,heading and 27 or 34); t.AutomaticSize=Enum.AutomaticSize.Y; t.LayoutOrder=order
     return t
 end
-local function action(s,fn)
-    local b=order(make('TextButton',scroll,{Size=UDim2.new(1,0,0,46),Text=s,TextSize=14,TextColor3=white,Font=Enum.Font.GothamBold,BackgroundColor3=Color3.fromRGB(66,42,112),BorderSizePixel=0,TextWrapped=true,Selectable=true}))
-    round(b,10); b.Activated:Connect(fn); return b
+local function button(text,fn)
+    order=order+1
+    local b=make('TextButton',holder,{Size=UDim2.new(1,0,0,44),Text=text,TextWrapped=true,TextSize=14,TextColor3=white,Font=Enum.Font.GothamMedium,BackgroundColor3=Color3.fromRGB(57,38,91),BorderSizePixel=0,Selectable=true,LayoutOrder=order}); round(b,9)
+    b.Activated:Connect(function() local ok,e=pcall(fn,b); if not ok then errors=errors+1; warn('[CEN]',e) end end)
+    return b
 end
-local view=info('Pantalla: ...')
-local input=info('Entrada: ...')
-local monitor=info('FPS: ...')
-local touches=0
-local touchLabel=info('Pulsaciones manuales: 0')
-action('Probar pulsación',function()
-    touches=touches+1
-    touchLabel.Text='Pulsaciones manuales: '..touches
-    touchLabel.TextColor3=green
-end)
-action('Reiniciar contador',function() touches=0; touchLabel.Text='Pulsaciones manuales: 0'; touchLabel.TextColor3=muted end)
-local sizeMode=1
-local modes={'Automático','Compacto','Amplio'}
-local sizeButton
+local tabButtons={}
+local render
 local function layout()
-    local s=area.AbsoluteSize
-    if s.X<=0 or s.Y<=0 then return end
-    local tiny=math.min(s.X,s.Y)<450
-    local wf=tiny and .82 or .72
-    local hf=tiny and .80 or .75
-    if sizeMode==2 then wf=.72; hf=.72 elseif sizeMode==3 then wf=.93; hf=.88 end
-    local w=math.max(1,math.min(s.X*wf,600))
-    local h=math.max(1,math.min(s.Y*hf,480))
-    panel.Size=UDim2.fromOffset(w,h)
-    header.Position=UDim2.fromOffset(12,5); header.Size=UDim2.new(1,-65,0,25)
-    subtitle.Position=UDim2.fromOffset(12,31); subtitle.Size=UDim2.new(1,-65,0,15)
-    close.Position=UDim2.new(1,-45,0,7); close.Size=UDim2.fromOffset(36,36)
-    scroll.Position=UDim2.fromOffset(10,52); scroll.Size=UDim2.new(1,-20,1,-59)
-    view.Text=string.format('Área disponible: %d × %d | %s',s.X,s.Y,tiny and 'Pantalla compacta' or 'Pantalla amplia')
+    local sz=area.AbsoluteSize
+    if sz.X<=0 or sz.Y<=0 then return end
+    local small=math.min(sz.X,sz.Y)<450
+    local factor=({1,.85,1.1})[settings.scale] or 1
+    panel.Size=UDim2.fromOffset(math.min(sz.X*.96,sz.X*(small and .88 or .73)*factor,720),math.min(sz.Y*.95,sz.Y*(small and .88 or .78)*factor,560))
+    title.Position=UDim2.fromOffset(12,4); title.Size=UDim2.new(1,-60,0,24)
+    sub.Position=UDim2.fromOffset(12,27); sub.Size=UDim2.new(1,-60,0,14)
+    close.Position=UDim2.new(1,-44,0,5); close.Size=UDim2.fromOffset(36,36)
+    tabs.Position=UDim2.fromOffset(9,44); tabs.Size=UDim2.new(1,-18,0,42)
+    scroll.Position=UDim2.fromOffset(10,91); scroll.Size=UDim2.new(1,-20,1,-98)
+    if screenText and screenText.Parent then screenText.Text=string.format('Área útil: %d × %d | %s',sz.X,sz.Y,small and 'Compacta' or 'Amplia') end
 end
-sizeButton=action('Tamaño: Automático',function()
-    sizeMode=sizeMode%#modes+1
-    sizeButton.Text='Tamaño: '..modes[sizeMode]
+local function style()
+    stroke.Color=colors[settings.color] or colors[1]; scroll.ScrollBarImageColor3=stroke.Color
+    panel.BackgroundColor3=({Color3.fromRGB(17,13,28),Color3.fromRGB(31,27,45),Color3.fromRGB(8,7,15)})[settings.brightness] or Color3.fromRGB(17,13,28)
+    for _,obj in ipairs(holder:GetDescendants()) do
+        if obj:IsA('TextLabel') or obj:IsA('TextButton') then
+            local base=obj:GetAttribute('CENBaseTextSize') or obj.TextSize; obj:SetAttribute('CENBaseTextSize',base)
+            obj.TextSize=math.clamp(base+({0,2,4})[settings.font],10,28)
+        end
+    end
     layout()
-end)
-local showing=false
-local replay=action('Ver animación de bienvenida',function()
-    if showing then return end
-    showing=true; ui.Enabled=false
-    local ok,err=pcall(showWelcome)
-    if not ok then warn('CEN welcome:',err) end
-    if ui.Parent then ui.Enabled=true end
-    showing=false
-end)
-info('Creado por CEN · Interfaz visual independiente. La key es local y no protege el código fuente.')
-local connections={}
-local function bind(signal,fn) connections[#connections+1]=signal:Connect(fn) end
-local function describeInput(t)
-    if t==Enum.UserInputType.Touch then return 'Pantalla táctil' end
-    if t.Name:find('Gamepad',1,true) then return 'Mando' end
-    return 'Teclado / ratón'
 end
-input.Text='Entrada: '..describeInput(UIS:GetLastInputType())
-bind(UIS.LastInputTypeChanged,function(t) input.Text='Entrada: '..describeInput(t) end)
+local function nextSetting(k,max,b,prefix,names)
+    settings[k]=settings[k]%max+1; changed(); b.Text=prefix..names[settings[k]]; style()
+end
+local function listModes(group)
+    local slot
+    for _,mode in ipairs(modes) do
+        if mode.group==group then
+            button(mode.name,function()
+                if not slot then return end
+                addPractice(slot,mode); style()
+                task.defer(function() if slot.Parent then scroll.CanvasPosition=Vector2.new(0,math.max(0,slot.AbsolutePosition.Y-holder.AbsolutePosition.Y-5)) end end)
+            end)
+        end
+    end
+    order=order+1
+    slot=make('Frame',holder,{LayoutOrder=order,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1})
+    make('UIListLayout',slot,{SortOrder=Enum.SortOrder.LayoutOrder})
+end
+render=function()
+    cancelPractice()
+    for _,obj in ipairs(holder:GetChildren()) do if not obj:IsA('UIListLayout') then obj:Destroy() end end
+    screenText=nil; perfText=nil; inputText=nil; statText=nil; order=0; scroll.CanvasPosition=Vector2.new(0,0)
+    for name,b in pairs(tabButtons) do b.BackgroundColor3=name==page and (colors[settings.color] or colors[1]) or Color3.fromRGB(42,32,61) end
+    if page=='Inicio' then
+        row('CEN EDITION • Laboratorio independiente',true)
+        row('Auto Skill Check — EN MANTENIMIENTO. No disponible.')
+        row('Prácticas manuales con objetivos de la interfaz. No modifican partidas ni jugadores.')
+        statText=row(statsString())
+        screenText=row('Área útil: ...'); inputText=row('Entrada: '..lastInput)
+    elseif page=='Skill Check' then
+        row('Auto Skill Check — EN MANTENIMIENTO',true)
+        row('El modo automático permanece desactivado. La práctica manual usa una ventana doble simulada.')
+        button('Dificultad: '..difficultyNames[settings.difficulty],function(b) nextSetting('difficulty',3,b,'Dificultad: ',difficultyNames) end)
+        statText=row(statsString()); listModes('Skill Check')
+    elseif page=='Superviviente' or page=='Asesino' then
+        row('Entrenamiento manual · '..page,true)
+        row('Ejercicios independientes inspirados en las mecánicas del juego; no son réplicas de su lógica interna.')
+        statText=row(statsString()); listModes(page)
+    elseif page=='Visuales' then
+        row('Apariencia de la interfaz',true)
+        local names={'Morado','Azul','Verde'}
+        button('Color: '..names[settings.color],function(b) nextSetting('color',3,b,'Color: ',names) end)
+        local brightness={'Normal','Claro','Oscuro'}
+        button('Brillo del menú: '..brightness[settings.brightness],function(b) nextSetting('brightness',3,b,'Brillo del menú: ',brightness) end)
+        local font={'Normal','Grande','Extra grande'}
+        button('Texto: '..font[settings.font],function(b) nextSetting('font',3,b,'Texto: ',font) end)
+        row('Previsualización del ángulo de visión (solo diagrama de práctica)')
+        local diagram=make('Frame',holder,{Size=UDim2.new(1,0,0,100),BackgroundColor3=Color3.fromRGB(24,20,38),BorderSizePixel=0,LayoutOrder=order+1}); order=order+1; round(diagram,8)
+        local a=make('Frame',diagram,{AnchorPoint=Vector2.new(.5,1),Position=UDim2.fromScale(.5,.90),Size=UDim2.fromOffset(3,65),BackgroundColor3=green,BorderSizePixel=0})
+        local b=a:Clone(); b.Parent=diagram
+        local function setAngle() a.Rotation=-settings.fov/2; b.Rotation=settings.fov/2 end
+        setAngle()
+        button('FOV de muestra: '..settings.fov..'°',function(btn) settings.fov=settings.fov>=100 and 50 or settings.fov+10; changed(); btn.Text='FOV de muestra: '..settings.fov..'°'; setAngle() end)
+    elseif page=='Dispositivo' then
+        row('Compatibilidad y entrada',true)
+        screenText=row('Área útil: ...'); inputText=row('Entrada: '..lastInput)
+        row('Touch: '..tostring(UIS.TouchEnabled)..' | Keyboard: '..tostring(UIS.KeyboardEnabled)..' | Gamepad: '..tostring(UIS.GamepadEnabled))
+        local counter=row('Pulsaciones manuales: '..touches)
+        button('Probar botón táctil / ratón / mando',function() touches=touches+1; counter.Text='Pulsaciones manuales: '..touches end)
+        button('Reiniciar prueba',function() touches=0; counter.Text='Pulsaciones manuales: 0' end)
+        local names={'Automático','Compacto','Amplio'}
+        button('Tamaño: '..names[settings.scale],function(b) nextSetting('scale',3,b,'Tamaño: ',names) end)
+    elseif page=='Rendimiento' then
+        row('Monitor de rendimiento local',true)
+        perfText=row('FPS: ...')
+        button('Modo ligero de práctica: '..(settings.low and 'ON' or 'OFF'),function(b) settings.low=not settings.low; changed(); b.Text='Modo ligero de práctica: '..(settings.low and 'ON' or 'OFF') end)
+        row('El modo ligero limita la actualización visual del ejercicio a 30 FPS; no cambia los gráficos del juego.')
+        button('Reiniciar estadísticas FPS',function() frameStats={fps=0,min=nil,max=0,frames=0,elapsed=0,samples=0} end)
+    elseif page=='Ajustes' then
+        row('Configuración de sesión',true)
+        button('Auto Save (sesión): '..(settings.autosave and 'ON' or 'OFF'),function(b) settings.autosave=not settings.autosave; store:SetAttribute('autosave',settings.autosave); changed(); b.Text='Auto Save (sesión): '..(settings.autosave and 'ON' or 'OFF') end)
+        button('Guardar preferencias de sesión',save)
+        button('Cargar preferencias de sesión',function() for k,v in pairs(defaults) do settings[k]=get(k,v) end; render() end)
+        row('Las preferencias se guardan en PlayerGui durante esta sesión; no son persistentes entre servidores.')
+        button('Restaurar configuración',function() for k,v in pairs(defaults) do settings[k]=v end; save(); render() end)
+        button('Repetir bienvenida',function() if not ui.Enabled then return end; ui.Enabled=false; local ok,e=pcall(showWelcome); if ui.Parent then ui.Enabled=true end; if not ok then error(e) end end)
+        row('Discord: Script Hub · Creado por CEN')
+        button('Cerrar Script Hub',function() ui:Destroy() end)
+    elseif page=='Diagnóstico' then
+        row('Diagnóstico y estadísticas',true)
+        statText=row(statsString())
+        row('Errores registrados: '..errors)
+        for _,mode in ipairs(modes) do local m=perMode[mode.name]; if m then row(string.format('%s: %d perfectos / %d normales / %d fallos',mode.name,m.perfect,m.normal,m.miss)) end end
+        button('Actualizar informe',render)
+        button('Borrar estadísticas',function() totals={attempts=0,perfect=0,normal=0,miss=0,reaction=0,reactionN=0}; perMode={}; render() end)
+    end
+    style()
+end
+for i,name in ipairs({'Inicio','Skill Check','Superviviente','Asesino','Visuales','Dispositivo','Rendimiento','Ajustes','Diagnóstico'}) do
+    local b=make('TextButton',tabs,{Size=UDim2.fromOffset(math.max(80,#name*8+20),36),LayoutOrder=i,Text=name,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=white,BackgroundColor3=Color3.fromRGB(42,32,61),BorderSizePixel=0,Selectable=true}); round(b,8)
+    tabButtons[name]=b
+    b.Activated:Connect(function() page=name; render() end)
+end
 bind(area:GetPropertyChangedSignal('AbsoluteSize'),layout)
-local count,elapsed=0,0
-bind(RunService.RenderStepped,function(dt)
-    count=count+1; elapsed=elapsed+dt
-    if elapsed>=1 then
-        monitor.Text=string.format('FPS: %d',math.floor(count/elapsed+.5))
-        count=0; elapsed=0
+bind(UIS.LastInputTypeChanged,function(t) lastInput=t.Name; if inputText and inputText.Parent then inputText.Text='Entrada: '..lastInput end end)
+bind(UIS.InputBegan,function(input,processed)
+    if processed or UIS:GetFocusedTextBox() or not ui.Enabled then return end
+    if input.KeyCode==Enum.KeyCode.Space then manualPress(roundState,'keyboard') end
+    -- Gamepad A uses the selected GuiButton.Activated, avoiding duplicate events.
+end)
+local lastPaint=0
+bind(RS.RenderStepped,function(dt)
+    frameStats.frames=frameStats.frames+1; frameStats.elapsed=frameStats.elapsed+dt
+    if frameStats.elapsed>=1 then
+        local fps=math.floor(frameStats.frames/frameStats.elapsed+.5)
+        frameStats.fps=fps; frameStats.min=math.min(frameStats.min or fps,fps); frameStats.max=math.max(frameStats.max,fps); frameStats.samples=frameStats.samples+1
+        frameStats.frames=0; frameStats.elapsed=0
+        if perfText and perfText.Parent then perfText.Text=string.format('FPS: %d | Mín: %d | Máx: %d | Muestras: %d',fps,frameStats.min,frameStats.max,frameStats.samples) end
+    end
+    local s=roundState
+    if not s or s.phase~='running' then return end
+    local now=os.clock(); local elapsed=now-s.startAt
+    if s.mode.type=='reaction' then
+        if now>=s.readyAt+s.duration then finish('miss'); return end
+    elseif elapsed>s.duration then finish('miss'); return end
+    if settings.low and now-lastPaint<1/30 then return end
+    lastPaint=now
+    if s.mode.type=='timing' then s.needle.Position=UDim2.fromScale(math.clamp(elapsed/s.duration,0,1),0)
+    elseif s.mode.type=='reaction' then
+        if now>=s.readyAt then s.hit.Text='¡AHORA!'; s.hit.BackgroundColor3=Color3.fromRGB(28,143,83) end
+    else
+        s.hit.Position=UDim2.fromScale(.08+.64*(.5+.5*math.sin(elapsed*3.5)),.32+.23*(.5+.5*math.cos(elapsed*4)))
     end
 end)
 ui.Destroying:Connect(function()
+    running=false; roundState=nil
     for _,c in ipairs(connections) do c:Disconnect() end
 end)
 close.Activated:Connect(function() ui:Destroy() end)
-layout()
+render()
