@@ -1,201 +1,90 @@
--- Script Hub | Violence District V12.1 | Rayfield Gen2
--- Community GUI schema is provisional; actual Roblox device tests required.
--- BEGIN PURE CORE
-local Skill = {}
-local function wrap(x) return (x + 180) % 360 - 180 end
-local function finite(x) return type(x) == 'number' and x == x and math.abs(x) < math.huge end
--- V11 pure utilities: independent of Roblox, used by the offline test suite.
-local Core = {}
-function Core.clamp(x, lo, hi)
-    if not finite(x) then return lo end
-    return math.max(lo, math.min(hi, x))
-end
-function Core.clear(t)
-    for k in pairs(t) do t[k] = nil end
-end
-function Core.count(t)
-    local n = 0
-    for _ in pairs(t) do n = n + 1 end
-    return n
-end
-function Core.ring(limit)
-    return {limit = limit, items = {}, head = 0, count = 0}
-end
-function Core.push(r, item)
-    r.head = r.head % r.limit + 1
-    r.items[r.head] = item
-    r.count = math.min(r.limit, r.count + 1)
-end
-function Core.recent(r, limit)
-    local out = {}
-    for i = 0, math.min(r.count, limit or r.count) - 1 do
-        out[#out+1] = r.items[(r.head - i - 1) % r.limit + 1]
-    end
-    return out
-end
-function Core.average(values)
-    local total, n = 0, 0
-    for _, v in ipairs(values) do
-        if finite(v) then total = total + v; n = n + 1 end
-    end
-    return n > 0 and total / n or 0
-end
-function Core.percentile(values, p)
-    local copy = {}
-    for _, v in ipairs(values) do if finite(v) then copy[#copy+1] = v end end
-    if #copy == 0 then return 0 end
-    table.sort(copy)
-    return copy[math.max(1, math.ceil(#copy * Core.clamp(p, 0, 1)))]
-end
-function Core.rectPoint(px, py, w, h, ix, iy, vw, vh)
-    for _, v in ipairs({px, py, w, h, ix, iy, vw, vh}) do
-        if not finite(v) then return nil end
-    end
-    if w <= 0 or h <= 0 or vw <= 0 or vh <= 0 then return nil end
-    local left, top = math.max(0, px + ix), math.max(0, py + iy)
-    local right, bottom = math.min(vw, px + ix + w), math.min(vh, py + iy + h)
-    if right <= left or bottom <= top then return nil end
-    return (left + right) / 2, (top + bottom) / 2
-end
-function Core.device(last, touch, keyboard, gamepad)
-    last = tostring(last or '')
-    if last:find('Touch', 1, true) then return 'Touch' end
-    if last:find('Gamepad', 1, true) then return 'Controller' end
-    if last:find('Keyboard', 1, true) or last:find('Mouse', 1, true) then return 'Keyboard' end
-    if touch and not keyboard then return 'Touch' end
-    if gamepad and not keyboard then return 'Controller' end
-    return 'Keyboard'
-end
--- Use independent time samples rather than presuming a fixed frame rate.
-function Skill.new()
-    return {active=false, sent=false, last=nil, time=nil, velocity=nil, samples=0, reason='Idle', selected=nil}
-end
-function Skill.reset(s)
-    s.active=false; s.sent=false; s.last=nil; s.time=nil; s.velocity=nil; s.samples=0
-    s.reason='Idle'; s.selected=nil; s.predictedError=nil
-end
--- Normal is a separately calibrated, fixed angular sector. Never infer it from color alone.
--- The signed offset is measured relative to the perfect sector, not screen pixels.
-function Skill.step(s, visible, angle, center, half, now, delay, normal)
-    if not visible then Skill.reset(s); return false end
-    if not finite(angle) or not finite(center) or not finite(half) or half<=0 or half>180 or not finite(now) then
-        s.reason='Invalid sample'; return false
-    end
-    if s.sent then return false end
-    delay=Core.clamp(delay or 0,0,0.25)
-    if not s.active then
-        s.active=true; s.last=angle; s.time=now; s.reason='First sample'; return false
-    end
-    local dt=now-s.time
-    if dt<=0 then s.reason='Duplicate timestamp'; return false end
-    local velocity=wrap(angle-s.last)/dt
-    s.last=angle; s.time=now
-    if dt>0.25 or math.abs(velocity)>1800 then
-        s.velocity=nil; s.samples=0; s.reason='Discontinuous sample'; return false
-    end
-    if math.abs(velocity)<0.01 then s.reason='Needle stationary'; return false end
-    if s.velocity and velocity*s.velocity<0 then s.samples=0 end
-    s.velocity=velocity; s.samples=s.samples+1
-    local distance=wrap(angle+velocity*delay-center)
-    s.predictedError=distance
-    local guard=normal and Core.clamp(normal.guard or 0,0,half*.5) or 0
-    if math.abs(distance)<=half-guard then
-        s.sent=true; s.selected='Perfect'; s.reason='Perfect predicted window'; return true,'Perfect'
-    end
-    -- Normal must be behind the perfect window in the current travel direction.
-    -- Reject overlap, unconfirmed geometry and samples outside the normal sector.
-    if normal and normal.enabled and normal.confirmed and finite(normal.offset) and finite(normal.half) then
-        local direction=velocity>0 and 1 or -1
-        local offset=wrap(normal.offset)
-        local width=normal.half
-        local ahead=offset*direction
-        local valid=width>0 and width<=90 and ahead-width>=half and ahead+width<180
-        if valid and distance*direction>half and math.abs(wrap(distance-offset))<=width-math.min(guard,width*.5) then
-            s.sent=true; s.selected='Normal'; s.reason='Normal fallback predicted window'; return true,'Normal'
-        end
-        if not valid then s.reason='Normal geometry not after perfect in travel direction'; return false end
-    end
-    s.reason='Outside verified/configured windows'; return false
-end
-function Skill.touchPoint(px,py,w,h,ix,iy,vw,vh)
-    return Core.rectPoint(px,py,w,h,ix,iy,vw,vh)
-end
--- Independent cases, with deterministic frame jitter and latency variation.
-function Core.runTests(onRow)
-    local profiles={
-        {name='Android model',lag=.032,w=720,h=360},
-        {name='iPhone model',lag=.025,w=852,h=393},
-        {name='iPad model',lag=.025,w=1194,h=834},
-        {name='PC model',lag=.012,w=1920,h=1080},
-        {name='Controller timing only',lag=.040,w=1280,h=720}
-    }
-    local totals={count=0,passed=0,geometry=0,reset=0,unique=0,groups={},perfect=0,normal=0,unsafe=0,noInput=0}
-    for _,p in ipairs(profiles) do
-        local group={count=0,passed=0}; totals.groups[p.name]=group
-        for _,fps in ipairs({20,30,60,120}) do
-            for _,speed in ipairs({105,195,285,375,465}) do
-                for _,direction in ipairs({-1,1}) do
-                    totals.count=totals.count+1; group.count=group.count+1
-                    local n=totals.count
-                    local center=(n*67+11)%360
-                    local start=center-direction*(30+n*17%125)
-                    local half=7
-                    local normal={enabled=true,confirmed=true,offset=direction*20,half=12,guard=1}
-                    local v=speed*direction
-                    local latency=p.lag+((n%7)-3)*.002
-                    local state=Skill.new()
-                    local t,frames,sends,errorAngle,choice=0,0,0,nil,nil
-                    while t<360/speed+0.20 do
-                        local angle=(start+v*t)%360
-                        local send,selected=Skill.step(state,true,angle,center,half,t,p.lag,normal)
-                        if send then
-                            sends=sends+1; errorAngle=wrap(angle+v*latency-center); choice=selected
-                        end
-                        frames=frames+1
-                        t=t+(1/fps)*(1+((frames+n)%5-2)*.055)
-                    end
-                    Skill.step(state,false,0,center,half,t,p.lag)
-                    local reset=not state.active and not state.sent
-                    local w,h=p.w,p.h
-                    if n%2==0 then w,h=h,w end
-                    local bw,bh=w*.16,h*.13
-                    local x,y=Skill.touchPoint(w*.66,h*.58,bw,bh,0,n%3*9,w,h)
-                    local geo=x~=nil and x>=w*.66 and x<w and y>=h*.58 and y<h
-                    geo=geo and Skill.touchPoint(w+1,h+1,bw,bh,0,0,w,h)==nil
-                    local inPerfect=errorAngle~=nil and math.abs(errorAngle)<=half
-                    local inNormal=errorAngle~=nil and math.abs(wrap(errorAngle-normal.offset))<=normal.half
-                    local pass=sends==1 and (inPerfect or inNormal) and reset and geo
-                    if sends==0 then totals.noInput=totals.noInput+1
-                    elseif not (inPerfect or inNormal) then totals.unsafe=totals.unsafe+1
-                    elseif inPerfect then totals.perfect=totals.perfect+1
-                    else totals.normal=totals.normal+1 end
-                    if pass then totals.passed=totals.passed+1; group.passed=group.passed+1 end
-                    if geo then totals.geometry=totals.geometry+1 end
-                    if reset then totals.reset=totals.reset+1 end
-                    if sends<=1 then totals.unique=totals.unique+1 end
-                    if onRow then onRow({profile=p.name,fps=fps,speed=speed,direction=direction,delay=p.lag,actual=latency,error=errorAngle,sends=sends,reset=reset,geometry=geo,passed=pass,choice=choice,perfect=inPerfect,normal=inNormal}) end
-                end
-            end
-        end
-    end
-    return totals
-end
+-- Script Hub / CEN - Visual Edition V12.1.4: original branding, local demo key and responsive visual interface.
+-- No interaction with third-party experiences. Demo key is not an authentication security boundary.
+-- Uses standard Roblox client APIs; no external loader or executor-specific APIs.
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local player = Players.LocalPlayer
+if not player then return end
+local pg = player:WaitForChild("PlayerGui", 15)
+if not pg then return end
 
--- END PURE CORE
-
-local Players=game:GetService('Players')
-local RunService=game:GetService('RunService')
-local UIS=game:GetService('UserInputService')
-local GuiService=game:GetService('GuiService')
-local Lighting=game:GetService('Lighting')
-local player=Players.LocalPlayer
-local pg=player:WaitForChild('PlayerGui')
-local ok,VIM=pcall(function() return game:GetService('VirtualInputManager') end)
-if not ok then VIM=nil end
-local env=(type(getgenv)=='function' and getgenv()) or _G
-if type(env.ScriptHubVDCleanup)=='function' then pcall(env.ScriptHubVDCleanup) end
--- V11.1: standalone branded startup and local access gate.
--- Embedded original banner; no external image asset required.
+local function make(class, parent, props)
+    local o = Instance.new(class)
+    for k,v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
+end
+local function tween(o, seconds, props)
+    local t = TweenService:Create(o, TweenInfo.new(seconds, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), props)
+    t:Play()
+    return t
+end
+local function round(o, n)
+    make("UICorner", o, {CornerRadius=UDim.new(0,n)})
+end
+local function showWelcome()
+    for _,name in ipairs({"CENWelcomeBackground", "CENWelcomeContent"}) do
+        local old = pg:FindFirstChild(name)
+        if old then old:Destroy() end
+    end
+    local green = Color3.fromRGB(95,255,167)
+    local white = Color3.fromRGB(239,255,246)
+    local bgGui = make("ScreenGui", pg, {Name="CENWelcomeBackground", ResetOnSpawn=false, DisplayOrder=50, IgnoreGuiInset=true, ScreenInsets=Enum.ScreenInsets.None, ClipToDeviceSafeArea=false, ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+    -- Set explicitly after creation so property assignment order cannot affect insets.
+    bgGui.IgnoreGuiInset = true
+    bgGui.ScreenInsets = Enum.ScreenInsets.None
+    bgGui.ClipToDeviceSafeArea = false
+    local bg = make("Frame", bgGui, {Size=UDim2.fromScale(1,1), Position=UDim2.fromScale(0,0), BackgroundColor3=Color3.new(1,1,1), BorderSizePixel=0, BackgroundTransparency=1})
+    make("UIGradient", bg, {Color=ColorSequence.new({ColorSequenceKeypoint.new(0,Color3.fromRGB(4,35,24)),ColorSequenceKeypoint.new(.5,Color3.fromRGB(8,112,65)),ColorSequenceKeypoint.new(1,Color3.fromRGB(3,27,20))}), Rotation=32})
+    local contentGui = make("ScreenGui", pg, {Name="CENWelcomeContent", ResetOnSpawn=false, DisplayOrder=51, ScreenInsets=Enum.ScreenInsets.DeviceSafeInsets, ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+    local content = make("CanvasGroup", contentGui, {Size=UDim2.fromScale(1,1), BackgroundTransparency=1, GroupTransparency=1})
+    local central = make("Frame", content, {AnchorPoint=Vector2.new(.5,.5), Position=UDim2.fromScale(.5,.5), Size=UDim2.fromScale(.88,.86), BackgroundTransparency=1})
+    local circle = make("Frame",central,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.31),Size=UDim2.fromScale(.34,.42),BackgroundColor3=Color3.fromRGB(7,79,48),BorderSizePixel=0})
+    make("UIAspectRatioConstraint",circle,{AspectRatio=1,AspectType=Enum.AspectType.FitWithinMaxSize})
+    make("UISizeConstraint",circle,{MaxSize=Vector2.new(180,180)})
+    make("UICorner",circle,{CornerRadius=UDim.new(.5,0)})
+    local stroke = make("UIStroke",circle,{Color=green,Thickness=3,Transparency=.1})
+    local scale = make("UIScale",circle,{Scale=.7})
+    for i=1,3 do
+        local ring=make("Frame",circle,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(1+i*.15,1+i*.15),BackgroundTransparency=1})
+        make("UICorner",ring,{CornerRadius=UDim.new(.5,0)})
+        make("UIStroke",ring,{Color=green,Thickness=2,Transparency=.45+i*.13})
+    end
+    -- Two rounded bars create a check independently of font glyph support.
+    local function arm(x,y,length,rotation)
+        local a=make("Frame",circle,{AnchorPoint=Vector2.new(0,.5),Position=UDim2.fromScale(x,y),Size=UDim2.fromScale(0,.095),Rotation=rotation,BackgroundColor3=white,BorderSizePixel=0})
+        make("UICorner",a,{CornerRadius=UDim.new(.5,0)})
+        return a,length
+    end
+    local short, l1=arm(.25,.46,.30,45)
+    local long,l2=arm(.462,.672,.48,-47)
+    local function text(s,y,h,max,color,font)
+        local t=make("TextLabel",central,{Position=UDim2.fromScale(.02,y),Size=UDim2.fromScale(.96,h),BackgroundTransparency=1,Text=s,TextColor3=color,TextScaled=true,TextWrapped=true,Font=font})
+        make("UITextSizeConstraint",t,{MinTextSize=8,MaxTextSize=max})
+        return t
+    end
+    text("ACCESO VERIFICADO",.55,.075,16,green,Enum.Font.GothamBold)
+    text("Bienvenido a Script Hub",.64,.15,42,white,Enum.Font.GothamBold)
+    text("Creado por CEN",.81,.10,22,green,Enum.Font.GothamMedium)
+    for i=1,24 do
+        local a=i*2.399963
+        local r=.18+(i%5)*.07
+        local d=make("Frame",bg,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5+math.cos(a)*r,.5+math.sin(a)*r),Size=UDim2.fromOffset(3+i%4,3+i%4),BackgroundColor3=green,BackgroundTransparency=.25,BorderSizePixel=0})
+        round(d,20)
+        tween(d,1.7,{Position=UDim2.fromScale(.5+math.cos(a)*r*1.5,.5+math.sin(a)*r*1.5),BackgroundTransparency=.85})
+    end
+    tween(bg,.35,{BackgroundTransparency=0})
+    tween(content,.35,{GroupTransparency=0})
+    tween(scale,.45,{Scale=1})
+    tween(stroke,.55,{Transparency=0})
+    tween(short,.2,{Size=UDim2.fromScale(l1,.095)}).Completed:Wait()
+    tween(long,.3,{Size=UDim2.fromScale(l2,.095)}).Completed:Wait()
+    task.wait(1.7)
+    tween(content,.4,{GroupTransparency=1})
+    tween(bg,.4,{BackgroundTransparency=1}).Completed:Wait()
+    contentGui:Destroy()
+    bgGui:Destroy()
+end
 local function showStartup()
     local TweenService=game:GetService('TweenService')
     local guiName='SH_VD_Startup'
@@ -223,8 +112,18 @@ local function showStartup()
         local t=TweenService:Create(obj,TweenInfo.new(duration,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),props)
         t:Play(); return t
     end
-    local gui=make('ScreenGui',pg,{Name=guiName,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=10000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
-    local overlay=make('Frame',gui,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(5,4,10),BorderSizePixel=0,Active=true})
+    local oldBackdrop=pg:FindFirstChild('CENStartupBackdrop')
+    if oldBackdrop then oldBackdrop:Destroy() end
+    local backdrop=make('ScreenGui',pg,{Name='CENStartupBackdrop',ResetOnSpawn=false,DisplayOrder=99})
+    backdrop.IgnoreGuiInset=true
+    backdrop.ScreenInsets=Enum.ScreenInsets.None
+    backdrop.ClipToDeviceSafeArea=false
+    local back=make('Frame',backdrop,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(5,4,10),BorderSizePixel=0})
+    make('UIGradient',back,{Color=ColorSequence.new(rgb(4,3,9),rgb(22,8,39)),Rotation=35})
+    local gui=make('ScreenGui',pg,{Name=guiName,ResetOnSpawn=false,DisplayOrder=100,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+    gui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
+    gui.Destroying:Connect(function() if backdrop.Parent then backdrop:Destroy() end end)
+    local overlay=make('Frame',gui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Active=true})
     make('UIGradient',overlay,{Color=ColorSequence.new(rgb(4,3,9),rgb(22,8,39)),Rotation=35})
     local panel=make('Frame',overlay,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(.91,.87),BackgroundColor3=rgb(13,10,23),BorderSizePixel=0,ClipsDescendants=true})
     make('UISizeConstraint',panel,{MaxSize=Vector2.new(620,350)})
@@ -232,7 +131,7 @@ local function showStartup()
     local stroke=make('UIStroke',panel,{Color=rgb(111,66,174),Thickness=1.2,Transparency=.22})
     local scale=make('UIScale',panel,{Scale=.94})
     local intro=make('Frame',panel,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
-    local brand=label(intro,'V I O L E N C E   D I S T R I C T',UDim2.fromScale(.08,.035),UDim2.fromScale(.84,.065),14,muted,Enum.Font.GothamMedium)
+    local brand=label(intro,'S C R I P T   H U B',UDim2.fromScale(.08,.035),UDim2.fromScale(.84,.065),14,muted,Enum.Font.GothamMedium)
     local logoFrame=make('Frame',intro,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.40),Size=UDim2.fromScale(.88,.57),BackgroundColor3=rgb(20,9,39),BorderSizePixel=0,ClipsDescendants=true})
     -- Center the full original banner; never crop or stretch it.
     make('UIAspectRatioConstraint',logoFrame,{AspectRatio=739/329,AspectType=Enum.AspectType.FitWithinMaxSize,DominantAxis=Enum.DominantAxis.Width})
@@ -299,7 +198,7 @@ local function showStartup()
         if editable then pcall(function() editable:Destroy() end); editable=nil end
     end
     local veil=make('Frame',logoFrame,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(13,10,23),BorderSizePixel=0,ZIndex=4})
-    local subtitle=label(intro,'ECLIPSE  /  V12.1',UDim2.fromScale(.08,.71),UDim2.fromScale(.84,.07),15,white,Enum.Font.GothamMedium)
+    local subtitle=label(intro,'ECLIPSE / CEN',UDim2.fromScale(.08,.71),UDim2.fromScale(.84,.07),15,white,Enum.Font.GothamMedium)
     local status=label(intro,'INITIALIZING',UDim2.fromScale(.08,.80),UDim2.fromScale(.68,.055),12,muted)
     status.TextXAlignment=Enum.TextXAlignment.Left
     local percent=label(intro,'00%',UDim2.fromScale(.77,.80),UDim2.fromScale(.15,.055),13,white)
@@ -308,7 +207,7 @@ local function showStartup()
     rounded(track,8)
     local fill=make('Frame',track,{Size=UDim2.fromScale(0,1),BackgroundColor3=purple,BorderSizePixel=0}); rounded(fill,8)
     make('UIGradient',fill,{Color=ColorSequence.new(rgb(103,49,220),rgb(223,160,255))})
-    label(intro,'SCRIPT HUB  /  PRIVATE ACCESS',UDim2.fromScale(.08,.925),UDim2.fromScale(.84,.045),9,muted)
+    label(intro,'SCRIPT HUB  /  V12.1.4',UDim2.fromScale(.08,.925),UDim2.fromScale(.84,.045),9,muted)
     tween(scale,.65,{Scale=1}); tween(veil,.65,{BackgroundTransparency=1})
     local stages={{.35,'INITIALIZING',.8},{.72,'PREPARING INTERFACE',.9},{1,'ACCESS CHECK',.9}}
     for _,stage in ipairs(stages) do
@@ -352,7 +251,7 @@ local function showStartup()
     local message=label(gate,'',UDim2.fromScale(.08,.86),UDim2.fromScale(.84,.065),12,muted)
     local close=make('TextButton',gate,{Position=UDim2.fromScale(.89,.018),Size=UDim2.fromScale(.085,.085),BackgroundTransparency=1,Text='×',TextColor3=muted,TextScaled=true,Font=Enum.Font.GothamMedium,Selectable=true})
     make('UITextSizeConstraint',close,{MinTextSize=10,MaxTextSize=22})
-    label(gate,'VIOLENCE DISTRICT   /   SCRIPT HUB',UDim2.fromScale(.08,.945),UDim2.fromScale(.84,.035),9,muted)
+    label(gate,'SCRIPT HUB / CEN / V12.1.4',UDim2.fromScale(.08,.945),UDim2.fromScale(.84,.035),9,muted)
     local accepted=false; local cancelled=false
     local normalBorder=rgb(78,61,108)
     key.Focused:Connect(function() if not accepted then tween(fieldStroke,.18,{Color=purple,Transparency=0}) end end)
@@ -363,7 +262,7 @@ local function showStartup()
     unlock.MouseLeave:Connect(function() if not accepted then buttonGradient.Rotation=12 end end)
     local function submit()
         if accepted or cancelled then return end
-        if key.Text=='5195' then
+        if key.Text:match('^%s*(.-)%s*$')=='5195' then
             accepted=true; message.Text='Access granted'; message.TextColor3=rgb(110,231,173); unlock.Text='Access granted'
             key.TextEditable=false; key:ReleaseFocus(); tween(fieldStroke,.2,{Color=rgb(110,231,173)})
             buttonGradient.Color=ColorSequence.new(rgb(34,125,92),rgb(56,173,116))
@@ -383,827 +282,118 @@ local function showStartup()
     tween(scale,.42,{Scale=1})
     while gui.Parent and not accepted and not cancelled do task.wait(.05) end
     if accepted and gui.Parent then
-        task.wait(.18)
-        if gui.Parent then
-            local green=rgb(110,231,173)
-            local successPage=make('Frame',panel,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
-            logoFrame.Parent=successPage
-            logoFrame.Position=UDim2.fromScale(.5,.20)
-            logoFrame.Size=UDim2.fromScale(.60,.25)
-            gate.Visible=false
-            label(successPage,'E C L I P S E   /   A C C E S S',UDim2.fromScale(.08,.025),UDim2.fromScale(.84,.045),10,muted)
-            local ring=make('Frame',successPage,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.46),Size=UDim2.fromScale(.15,.15),BackgroundColor3=rgb(18,50,41),BackgroundTransparency=.12,BorderSizePixel=0})
-            make('UIAspectRatioConstraint',ring,{AspectRatio=1})
-            rounded(ring,100)
-            local border=make('UIStroke',ring,{Color=green,Thickness=1.5,Transparency=1})
-            local ringScale=make('UIScale',ring,{Scale=.45})
-            local check=label(ring,'✓',UDim2.fromScale(.05,.04),UDim2.fromScale(.90,.90),38,green,Enum.Font.GothamBold)
-            check.TextTransparency=1
-            local heading2=label(successPage,'Acceso verificado',UDim2.fromScale(.08,.57),UDim2.fromScale(.84,.095),28,white,Enum.Font.GothamBold)
-            local desc=label(successPage,'Comprobando acceso privado...',UDim2.fromScale(.08,.67),UDim2.fromScale(.84,.065),13,muted)
-            heading2.TextTransparency=1; desc.TextTransparency=1
-            local loading=label(successPage,'PREPARANDO BIENVENIDA',UDim2.fromScale(.1,.80),UDim2.fromScale(.8,.05),11,muted)
-            local progressTrack=make('Frame',successPage,{Position=UDim2.fromScale(.17,.88),Size=UDim2.fromScale(.66,.017),BackgroundColor3=rgb(42,34,59),BorderSizePixel=0,ClipsDescendants=true})
-            rounded(progressTrack,6)
-            local progress=make('Frame',progressTrack,{Size=UDim2.fromScale(0,1),BackgroundColor3=green,BorderSizePixel=0}); rounded(progress,6)
-            tween(stroke,.35,{Color=green,Transparency=.35})
-            tween(ringScale,.38,{Scale=1}); tween(border,.35,{Transparency=.05}); tween(check,.3,{TextTransparency=0})
-            tween(heading2,.35,{TextTransparency=0}); tween(desc,.4,{TextTransparency=0})
-            local t=tween(progress,1.0,{Size=UDim2.fromScale(1,1)})
-            t.Completed:Wait()
-            if gui.Parent then
-                local fade=make('Frame',gui,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(5,4,10),BackgroundTransparency=1,BorderSizePixel=0,ZIndex=100})
-                tween(scale,.28,{Scale=.97})
-                tween(fade,.30,{BackgroundTransparency=0})
-                task.wait(.34)
-            end
-        end
+        tween(scale,.24,{Scale=.96}).Completed:Wait()
     end
     if gui.Parent then gui:Destroy() end
-    if accepted and not cancelled then
-        local function showWelcomeOverlay()
-            local oldWelcome=pg:FindFirstChild('SH_VD_Welcome')
-            if oldWelcome then oldWelcome:Destroy() end
-            local welcome=make('ScreenGui',pg,{Name='SH_VD_Welcome',ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=10010,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
-            local layer=make('CanvasGroup',welcome,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,GroupTransparency=1,Active=true})
-            local mint=rgb(129,255,191)
-            local bg=make('Frame',layer,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(255,255,255),BorderSizePixel=0,ZIndex=1})
-            local backgroundGradient=make('UIGradient',bg,{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb(3,36,25)),ColorSequenceKeypoint.new(.45,rgb(9,122,70)),ColorSequenceKeypoint.new(1,rgb(2,28,22))}),Rotation=120})
-            local panel=make('Frame',layer,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(.94,.90),BackgroundColor3=rgb(255,255,255),BorderSizePixel=0,ZIndex=2,ClipsDescendants=true})
-            rounded(panel,28)
-            make('UIGradient',panel,{Color=ColorSequence.new({ColorSequenceKeypoint.new(0,rgb(8,45,32)),ColorSequenceKeypoint.new(.50,rgb(10,91,52)),ColorSequenceKeypoint.new(1,rgb(5,33,26))}),Rotation=105})
-            local edge=make('UIStroke',panel,{Color=mint,Thickness=2,Transparency=.22})
-            local panelScale=make('UIScale',panel,{Scale=.96})
-            -- Particles remain behind the text and icon.
-            local random=Random.new(5195)
-            for i=1,32 do
-                local size=random:NextInteger(2,7)
-                local dot=make('Frame',panel,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(random:NextNumber(.03,.97),random:NextNumber(.05,.95)),Size=UDim2.fromOffset(size,size),BackgroundColor3=mint,BackgroundTransparency=random:NextNumber(.25,.65),BorderSizePixel=0,ZIndex=3})
-                rounded(dot,99)
-                tween(dot,1.5+random:NextNumber(0,.9),{Position=UDim2.fromScale(random:NextNumber(.03,.97),random:NextNumber(.05,.95)),BackgroundTransparency=.82})
-            end
-            local icon=make('Frame',panel,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.35),Size=UDim2.fromScale(.28,.38),BackgroundTransparency=1,ZIndex=5})
-            make('UIAspectRatioConstraint',icon,{AspectRatio=1,AspectType=Enum.AspectType.FitWithinMaxSize})
-            make('UISizeConstraint',icon,{MaxSize=Vector2.new(200,200)})
-            local iconScale=make('UIScale',icon,{Scale=.70})
-            for i=4,1,-1 do
-                local halo=make('Frame',icon,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(1+i*.15,1+i*.15),BackgroundColor3=mint,BackgroundTransparency=.86+i*.025,BorderSizePixel=0,ZIndex=5})
-                rounded(halo,999)
-            end
-            local disc=make('Frame',icon,{Size=UDim2.fromScale(1,1),BackgroundColor3=rgb(255,255,255),BorderSizePixel=0,ZIndex=6})
-            rounded(disc,999)
-            make('UIGradient',disc,{Color=ColorSequence.new(rgb(72,255,164),rgb(4,111,63)),Rotation=120})
-            make('UIStroke',disc,{Color=rgb(208,255,228),Thickness=2,Transparency=.12})
-            local ring=make('Frame',icon,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(1.12,1.12),BackgroundTransparency=1,ZIndex=7})
-            rounded(ring,999)
-            local ringStroke=make('UIStroke',ring,{Color=mint,Thickness=2,Transparency=.20})
-            -- The check is drawn using rounded geometric strokes, not a font glyph.
-            local function checkStroke(x1,y1,x2,y2)
-                local dx,dy=x2-x1,y2-y1
-                local length=math.sqrt(dx*dx+dy*dy)
-                local bar=make('Frame',disc,{AnchorPoint=Vector2.new(0,.5),Position=UDim2.fromScale(x1,y1),Size=UDim2.fromScale(0,.085),Rotation=math.deg(math.atan2(dy,dx)),BackgroundColor3=rgb(248,255,251),BorderSizePixel=0,ZIndex=9})
-                -- Rotation is around the frame center; position follows the growing stroke.
-                bar.AnchorPoint=Vector2.new(.5,.5)
-                rounded(bar,999)
-                return bar,length,UDim2.fromScale((x1+x2)/2,(y1+y2)/2)
-            end
-            local a,al,ap=checkStroke(.25,.50,.43,.68)
-            local b,bl,bp=checkStroke(.43,.68,.77,.32)
-            local eyebrow=label(panel,'ACCESO VERIFICADO',UDim2.fromScale(.08,.56),UDim2.fromScale(.84,.055),17,mint,Enum.Font.GothamBold)
-            local heading=label(panel,'Bienvenido a Script Hub',UDim2.fromScale(.06,.62),UDim2.fromScale(.88,.12),48,rgb(255,255,255),Enum.Font.GothamBlack)
-            local credit=label(panel,'Creado por CEN',UDim2.fromScale(.1,.76),UDim2.fromScale(.8,.07),23,rgb(204,255,225),Enum.Font.GothamMedium)
-            for _,item in ipairs({eyebrow,heading,credit}) do item.ZIndex=10; item.TextTransparency=1 end
-            local track=make('Frame',panel,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.91),Size=UDim2.fromScale(.38,.009),BackgroundColor3=rgb(153,255,195),BackgroundTransparency=.83,BorderSizePixel=0,ZIndex=10,ClipsDescendants=true})
-            rounded(track,99)
-            local fill=make('Frame',track,{Size=UDim2.fromScale(0,1),BackgroundColor3=mint,BorderSizePixel=0,ZIndex=11})
-            rounded(fill,99)
-            tween(layer,.25,{GroupTransparency=0})
-            tween(panelScale,.45,{Scale=1})
-            tween(iconScale,.45,{Scale=1})
-            tween(backgroundGradient,2.0,{Rotation=70})
-            tween(ring,1.1,{Size=UDim2.fromScale(1.43,1.43)})
-            tween(ringStroke,1.1,{Transparency=1})
-            tween(a,.24,{Size=UDim2.fromScale(al,.085),Position=ap}).Completed:Wait()
-            tween(b,.28,{Size=UDim2.fromScale(bl,.085),Position=bp})
-            tween(eyebrow,.30,{TextTransparency=0})
-            task.wait(.10)
-            tween(heading,.40,{TextTransparency=0})
-            task.wait(.15)
-            tween(credit,.40,{TextTransparency=0})
-            tween(fill,1.75,{Size=UDim2.fromScale(1,1)}).Completed:Wait()
-            tween(panelScale,.30,{Scale=.985})
-            tween(layer,.38,{GroupTransparency=1}).Completed:Wait()
-            if welcome.Parent then welcome:Destroy() end
-        end
-        showWelcomeOverlay()
-    end
     if editable then pcall(function() editable:Destroy() end) end
     return accepted and not cancelled
 end
-local startupOk,authorized=pcall(showStartup)
-if not startupOk then
-    local leftover=pg:FindFirstChild('SH_VD_Startup'); if leftover then leftover:Destroy() end
-    warn('Script Hub startup failed: '..tostring(authorized)); return
-end
-if not authorized then return end
--- End V11.1 startup. Original Rayfield and gameplay code follows.
+if not showStartup() then return end
 
-local loaded,Rayfield=pcall(function() return loadstring(game:HttpGet('https://sirius.menu/gen2'))() end)
-if not loaded or not Rayfield then warn('Script Hub: Rayfield Gen2 unavailable'); return end
-local Window=Rayfield:CreateWindow({name='Script Hub',subtitle='Violence District | V12.1',sidebarLayout=true,theme='cobalt',configuration={autoSave=true,autoLoad=true,fileName='SH_VD_V11'}})
-local active=true
+showWelcome()
+
+-- Standalone visual interface. No virtual input, game automation or remote calls.
+local UIS = game:GetService('UserInputService')
+local RunService = game:GetService('RunService')
+local old = pg:FindFirstChild('CENVisualMenu')
+if old then old:Destroy() end
+local ui = make('ScreenGui',pg,{Name='CENVisualMenu',ResetOnSpawn=false,DisplayOrder=20,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+ui.ScreenInsets = Enum.ScreenInsets.CoreUISafeInsets
+local area = make('Frame',ui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
+local panel = make('Frame',area,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=Color3.fromRGB(17,13,28),BorderSizePixel=0,ClipsDescendants=true})
+round(panel,18)
+local purple = Color3.fromRGB(165,105,255)
+local white = Color3.fromRGB(245,243,255)
+local muted = Color3.fromRGB(190,181,209)
+local green = Color3.fromRGB(94,255,166)
+local stroke = make('UIStroke',panel,{Color=purple,Thickness=1.4,Transparency=.25})
+local function txt(parent,caption,sz,color)
+    return make('TextLabel',parent,{Text=caption,TextColor3=color or white,TextSize=sz,Font=Enum.Font.GothamMedium,BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
+end
+local header=txt(panel,'SCRIPT HUB',20,white)
+header.Font=Enum.Font.GothamBold
+local subtitle=txt(panel,'CEN / V12.1.4',10,muted)
+local close=make('TextButton',panel,{Text='×',TextSize=26,Font=Enum.Font.GothamMedium,TextColor3=white,BackgroundColor3=Color3.fromRGB(45,35,65),BorderSizePixel=0,AutoButtonColor=true,Selectable=true})
+round(close,10)
+local scroll=make('ScrollingFrame',panel,{BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=4,ScrollBarImageColor3=purple,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y})
+local padding=make('UIPadding',scroll,{PaddingTop=UDim.new(0,4),PaddingBottom=UDim.new(0,10),PaddingLeft=UDim.new(0,2),PaddingRight=UDim.new(0,8)})
+local layoutList=make('UIListLayout',scroll,{Padding=UDim.new(0,8),SortOrder=Enum.SortOrder.LayoutOrder})
+local n=0
+local function order(obj) n=n+1; obj.LayoutOrder=n; return obj end
+local function info(s)
+    local t=order(txt(scroll,s,13,muted))
+    t.Size=UDim2.new(1,0,0,38); t.AutomaticSize=Enum.AutomaticSize.Y
+    return t
+end
+local function action(s,fn)
+    local b=order(make('TextButton',scroll,{Size=UDim2.new(1,0,0,46),Text=s,TextSize=14,TextColor3=white,Font=Enum.Font.GothamBold,BackgroundColor3=Color3.fromRGB(66,42,112),BorderSizePixel=0,TextWrapped=true,Selectable=true}))
+    round(b,10); b.Activated:Connect(fn); return b
+end
+local view=info('Pantalla: ...')
+local input=info('Entrada: ...')
+local monitor=info('FPS: ...')
+local touches=0
+local touchLabel=info('Pulsaciones manuales: 0')
+action('Probar pulsación',function()
+    touches=touches+1
+    touchLabel.Text='Pulsaciones manuales: '..touches
+    touchLabel.TextColor3=green
+end)
+action('Reiniciar contador',function() touches=0; touchLabel.Text='Pulsaciones manuales: 0'; touchLabel.TextColor3=muted end)
+local sizeMode=1
+local modes={'Automático','Compacto','Amplio'}
+local sizeButton
+local function layout()
+    local s=area.AbsoluteSize
+    if s.X<=0 or s.Y<=0 then return end
+    local tiny=math.min(s.X,s.Y)<450
+    local wf=tiny and .82 or .72
+    local hf=tiny and .80 or .75
+    if sizeMode==2 then wf=.72; hf=.72 elseif sizeMode==3 then wf=.93; hf=.88 end
+    local w=math.max(1,math.min(s.X*wf,600))
+    local h=math.max(1,math.min(s.Y*hf,480))
+    panel.Size=UDim2.fromOffset(w,h)
+    header.Position=UDim2.fromOffset(12,5); header.Size=UDim2.new(1,-65,0,25)
+    subtitle.Position=UDim2.fromOffset(12,31); subtitle.Size=UDim2.new(1,-65,0,15)
+    close.Position=UDim2.new(1,-45,0,7); close.Size=UDim2.fromOffset(36,36)
+    scroll.Position=UDim2.fromOffset(10,52); scroll.Size=UDim2.new(1,-20,1,-59)
+    view.Text=string.format('Área disponible: %d × %d | %s',s.X,s.Y,tiny and 'Pantalla compacta' or 'Pantalla amplia')
+end
+sizeButton=action('Tamaño: Automático',function()
+    sizeMode=sizeMode%#modes+1
+    sizeButton.Text='Tamaño: '..modes[sizeMode]
+    layout()
+end)
+local showing=false
+local replay=action('Ver animación de bienvenida',function()
+    if showing then return end
+    showing=true; ui.Enabled=false
+    local ok,err=pcall(showWelcome)
+    if not ok then warn('CEN welcome:',err) end
+    if ui.Parent then ui.Enabled=true end
+    showing=false
+end)
+info('Creado por CEN · Interfaz visual independiente. La key es local y no protege el código fuente.')
 local connections={}
-local cfg={skill=false, mode='Auto', center=109, half=7, normalEnabled=true, normalConfirmed=false, normalOffset=20, normalHalf=12, guard=1, delay=0, inset=true, autoInteract=false, jump=50, bright=false, fog=false, fov=70, fovEnabled=false, killer=false, survivor=false, generator=false, hook=false, pallet=false, window=false, gate=false, distance=true, fps=false}
-local stats={perfectAttempts=0,normalAttempts=0,attempts=0,errors=0,observed=0,missed=0,status='Disabled',device='Unknown',fps=0}
-local function bind(signal,fn)
-    local lastError=0
-    local c=signal:Connect(function(...)
-        if not active then return end
-        local success,err=pcall(fn,...)
-        if not success and os.clock()-lastError>2 then
-            lastError=os.clock(); stats.errors=stats.errors+1; warn('Script Hub callback: '..tostring(err))
-        end
-    end)
-    connections[#connections+1]=c; return c
+local function bind(signal,fn) connections[#connections+1]=signal:Connect(fn) end
+local function describeInput(t)
+    if t==Enum.UserInputType.Touch then return 'Pantalla táctil' end
+    if t.Name:find('Gamepad',1,true) then return 'Mando' end
+    return 'Teclado / ratón'
 end
--- Responsive layout: classify available viewport, not personal hardware identifiers.
-local function screenProfile()
-    local cam=workspace.CurrentCamera
-    local v=cam and cam.ViewportSize
-    if not v or v.X<=0 or v.Y<=0 then return 'Unknown',nil end
-    local short,long=math.min(v.X,v.Y),math.max(v.X,v.Y)
-    if not UIS.TouchEnabled then return 'Desktop / non-touch',v end
-    if short<600 or long/short>1.8 then return 'Compact touch',v end
-    return 'Large touch',v
-end
-local uiScale,uiScaleValue,lastViewport,lastProfile=nil,1,nil,nil
-local manualScale=0
-local function resizeHub()
-    local profile,v=screenProfile()
-    local main=Window.main
-    if not v or typeof(main)~='Instance' or not main:IsA('GuiObject') or not main.Parent then return end
-    local base=Window.size
-    local w=typeof(base)=='UDim2' and base.X.Offset or main.Size.X.Offset
-    local h=typeof(base)=='UDim2' and base.Y.Offset or main.Size.Y.Offset
-    if w<=0 or h<=0 then return end
-    local maxW,maxH=1,1
-    if profile=='Compact touch' then maxW,maxH=.78,.74
-    elseif profile=='Large touch' then maxW,maxH=.88,.84
-    else maxW,maxH=.94,.90 end
-    local limit=math.min(1,v.X*maxW/w,v.Y*maxH/h)
-    local desired=math.max(.1, math.min(limit,manualScale>0 and manualScale or 1))
-    if not uiScale or uiScale.Parent~=main then
-        uiScale=Instance.new('UIScale'); uiScale.Name='SH_ResponsiveScale'; uiScale.Parent=main
-    end
-    if math.abs(uiScale.Scale-desired)>.002 then uiScale.Scale=desired end
-    uiScaleValue=desired
-    if lastViewport and (lastViewport~=v or lastProfile~=profile) then main.Position=UDim2.fromScale(.5,.5) end
-    lastViewport,lastProfile=v,profile
-end
-local responsiveTime=0
-bind(RunService.Heartbeat,function(dt)
-    responsiveTime=responsiveTime+dt
-    if responsiveTime>=.25 then responsiveTime=0; resizeHub() end
-end)
-resizeHub()
-local function notify(title,content) pcall(function() Window:Notify({title=title,content=content,duration=4}) end) end
-local function section(tab,name) return tab:CreateSection({name=name}) end
-local function toggle(tab,name,flag,default,fn) return tab:CreateToggle({name=name,flag=flag,value=default,callback=fn}) end
-local function slider(tab,name,flag,lo,hi,initial,fn) return tab:CreateSlider({name=name,flag=flag,range={lo,hi},increment=1,value=initial,callback=fn}) end
-local function button(tab,name,fn) return tab:CreateButton({name=name,callback=fn}) end
-local function hum() local c=player.Character; return c and c:FindFirstChildOfClass('Humanoid') end
-local function root() local c=player.Character; return c and c:FindFirstChild('HumanoidRootPart') end
-local function norm(s) return tostring(s or ''):lower():gsub('[^%w]','') end
-local function path(parent,parts) for _,n in ipairs(parts) do parent=parent and parent:FindFirstChild(n) end; return parent end
-local function visible(obj)
-    if not obj or not obj.Parent then return false end
-    local p=obj
-    while p and p~=pg do
-        if p:IsA('GuiObject') and not p.Visible then return false end
-        if p:IsA('ScreenGui') and not p.Enabled then return false end
-        p=p.Parent
-    end
-    return p==pg
-end
-local function mode()
-    if cfg.mode~='Auto' then return cfg.mode end
-    local okPref,pref=pcall(function() return tostring(UIS.PreferredInput) end)
-    if okPref then
-        if pref:find('Touch',1,true) then return 'Touch' end
-        if pref:find('Gamepad',1,true) then return 'Controller' end
-        if pref:find('KeyboardAndMouse',1,true) then return 'Keyboard' end
-    end
-    return Core.device(UIS:GetLastInputType(),UIS.TouchEnabled,UIS.KeyboardEnabled,UIS.GamepadEnabled)
-end
-local function getSkill()
-    -- Based on community-reported hierarchy, not a verified live schema.
-    local frame=path(pg,{'SkillCheckPromptGui','Check'})
-    if not frame or not visible(frame) then return nil end
-    local line=frame:FindFirstChild('Line')
-    local goal=frame:FindFirstChild('Goal')
-    if not line or not goal or not line:IsA('GuiObject') or not goal:IsA('GuiObject') then return nil end
-    return frame,line,goal
-end
--- V12.1: bounded mobile control discovery and independent input diagnostics.
-local touchStatus='Not inspected'
-local touchTrace={down=0,up=0,failed=0,confirmed=0,last='Not tested',test='Not run'}
-local cachedTouch=nil
-local lastTouchScan=-math.huge
-local function usableControl(obj)
-    return obj and obj:IsA('GuiObject') and visible(obj) and obj.AbsoluteSize.X>0 and obj.AbsoluteSize.Y>0
-end
-local names={check=true,skillcheck=true,skillcheckbutton=true,checkbutton=true,skillcheckaction=true,actioncheck=true}
-local function getTouch()
-    local controls=path(pg,{'Survivor-mob','Controls'})
-    local obj=path(controls,{'action','check'})
-    if usableControl(obj) then touchStatus='Known control found'; return obj end
-    if usableControl(cachedTouch) then return cachedTouch end
-    if os.clock()-lastTouchScan<.20 then return nil end
-    lastTouchScan=os.clock(); cachedTouch=nil
-    local candidates={}
-    for _,screen in ipairs(pg:GetChildren()) do
-        local n=norm(screen.Name)
-        -- Only look in game mobile/survivor or skill-check interfaces.
-        if screen:IsA('ScreenGui') and screen.Enabled and (screen== (controls and controls:FindFirstAncestorWhichIsA('ScreenGui')) or n:find('survivor',1,true) or n:find('mobile',1,true) or n:find('skillcheck',1,true)) then
-            for _,child in ipairs(screen:GetDescendants()) do
-                if child:IsA('GuiButton') and usableControl(child) and names[norm(child.Name)] then
-                    candidates[#candidates+1]=child
-                end
-            end
-        end
-    end
-    if #candidates==1 then cachedTouch=candidates[1]; touchStatus='Named control found: '..cachedTouch.Name; return cachedTouch end
-    touchStatus=#candidates>1 and 'Ambiguous controls; no automatic tap' or 'No visible skill control'
-    return nil
-end
-local function pointForTouch(touch)
-    if not usableControl(touch) then return nil,nil,'Touch button unavailable' end
-    local p,s=touch.AbsolutePosition,touch.AbsoluteSize
-    local ix,iy=0,0
-    local screen=touch:FindFirstAncestorWhichIsA('ScreenGui')
-    if cfg.inset and not (screen and screen.IgnoreGuiInset) then local inset=GuiService:GetGuiInset(); ix,iy=inset.X,inset.Y end
-    local camera=workspace.CurrentCamera
-    if not camera then return nil,nil,'Camera unavailable' end
-    local x,y=Skill.touchPoint(p.X,p.Y,s.X,s.Y,ix,iy,camera.ViewportSize.X,camera.ViewportSize.Y)
-    if not x then return nil,nil,'Touch outside viewport' end
-    return x,y
-end
-local inputBusy=false
-local nextTouchId=4198
-local function inputAction(kind, skillAction, override, finished)
-    if inputBusy then return false,'Input busy' end
-    if not VIM then return false,'VirtualInputManager unavailable' end
-    local touch,key,x,y
-    if kind=='Touch' then
-        touch=override or (skillAction and getTouch())
-        if not touch then return false,'Touch button not found' end
-        local err; x,y,err=pointForTouch(touch)
-        if not x then return false,err end
-    elseif kind=='Controller' then
-        return false,'Controller binding unverified; use keyboard or touch'
-    else key=skillAction and Enum.KeyCode.Space or Enum.KeyCode.E end
-    inputBusy=true
-    nextTouchId=nextTouchId%9999+1
-    local touchId=nextTouchId
-    local okDown,errDown=pcall(function()
-        if touch then VIM:SendTouchEvent(touchId,0,x,y) else VIM:SendKeyEvent(true,key,false,game) end
-    end)
-    if not okDown then
-        inputBusy=false; touchTrace.failed=touchTrace.failed+1; touchTrace.last='Press rejected: '..tostring(errDown)
-        return false,touchTrace.last
-    end
-    if touch then touchTrace.down=touchTrace.down+1 end
-    touchTrace.last='Press sent; waiting for release'
-    task.delay(.045,function()
-        local okUp,errUp=pcall(function()
-            if touch then VIM:SendTouchEvent(touchId,2,x,y) else VIM:SendKeyEvent(false,key,false,game) end
-        end)
-        inputBusy=false
-        if okUp then
-            if touch then touchTrace.up=touchTrace.up+1 end
-            touchTrace.last='Press and release returned without error; game result unverified'
-        else
-            touchTrace.failed=touchTrace.failed+1; touchTrace.last='Release rejected: '..tostring(errUp)
-        end
-        if finished then finished(okUp,touchTrace.last) end
-    end)
-    return true
-end
--- Test only the hub's own button, not a live game action.
-local testGui=nil
-local function testTouch()
-    if testGui and testGui.Parent then testGui:Destroy() end
-    local gui=Instance.new('ScreenGui'); gui.Name='SH_TouchDiagnostic'; gui.IgnoreGuiInset=true; gui.ResetOnSpawn=false; gui.DisplayOrder=12000; gui.Parent=pg; testGui=gui
-    local panel=Instance.new('Frame'); panel.AnchorPoint=Vector2.new(.5,.5); panel.Position=UDim2.fromScale(.5,.5); panel.Size=UDim2.fromScale(.58,.56); panel.BackgroundColor3=Color3.fromRGB(20,24,34); panel.Parent=gui
-    local target=Instance.new('TextButton'); target.AnchorPoint=Vector2.new(.5,.5); target.Position=UDim2.fromScale(.5,.5); target.Size=UDim2.fromScale(.65,.32); target.Text='Touch test'; target.TextScaled=true; target.TextColor3=Color3.new(1,1,1); target.BackgroundColor3=Color3.fromRGB(30,115,75); target.Parent=panel
-    local info=Instance.new('TextLabel'); info.Size=UDim2.fromScale(1,.27); info.Position=UDim2.fromScale(0,.69); info.BackgroundTransparency=1; info.TextColor3=Color3.new(1,1,1); info.TextWrapped=true; info.TextScaled=true; info.Text='Testing virtual input. Do not touch.'; info.Parent=panel
-    local armed=false; local confirmed=false
-    target.Activated:Connect(function()
-        if armed and not confirmed then confirmed=true; touchTrace.confirmed=touchTrace.confirmed+1; touchTrace.test='Own button activated (virtual test window)'; info.Text=touchTrace.test end
-    end)
-    touchTrace.test='Pending'
-    task.delay(.65,function()
-        if not active or not gui.Parent then return end
-        armed=true
-        local okSend,err=inputAction('Touch',true,target,function(okUp,message)
-            if not gui.Parent then return end
-            if not okUp then touchTrace.test=message; info.Text=message end
-        end)
-        if not okSend then touchTrace.test=err; info.Text=err end
-        task.delay(.6,function()
-            armed=false
-            if gui.Parent and okSend and not confirmed and touchTrace.test=='Pending' then touchTrace.test='No button activation received'; info.Text=touchTrace.test end
-        end)
-    end)
-    task.delay(3.2,function() if gui.Parent then gui:Destroy() end; if testGui==gui then testGui=nil end end)
-end
-local state=Skill.new()
-local currentFrame=nil
-local function clearSkill()
-    Skill.reset(state); currentFrame=nil
-end
-local function tickSkill()
-    if testGui and testGui.Parent then stats.status='Touch diagnostic running'; return end
-    local frame,line,goal=getSkill()
-    if not frame then
-        if currentFrame and not state.sent then stats.missed=stats.missed+1 end
-        clearSkill(); stats.status='Waiting for skill check'; return
-    end
-    if frame~=currentFrame then clearSkill(); currentFrame=frame; stats.observed=stats.observed+1 end
-    if not cfg.skill then stats.status='Disabled'; return end
-    stats.device=mode()
-    if cfg.mode=='Auto' and UIS.TouchEnabled and getTouch() then stats.device='Touch' end
-    if stats.device=='Touch' and not getTouch() then stats.status=touchStatus; return end
-    if state.sent then return end
-    stats.status='Tracking needle'
-    local send,choice=Skill.step(state,true,line.Rotation,goal.Rotation+cfg.center,cfg.half,os.clock(),cfg.delay/1000,{enabled=cfg.normalEnabled,confirmed=cfg.normalConfirmed,offset=cfg.normalOffset,half=cfg.normalHalf,guard=cfg.guard})
-    if send then
-        local success,err=inputAction(stats.device,true,nil,function(okUp,message)
-            if not active then return end
-            if okUp then
-                stats.attempts=stats.attempts+1
-                if choice=='Perfect' then stats.perfectAttempts=stats.perfectAttempts+1 else stats.normalAttempts=stats.normalAttempts+1 end
-                stats.status=choice..' input completed locally; result unverified'
-            else stats.errors=stats.errors+1; stats.status=message end
-        end)
-        if not success then stats.errors=stats.errors+1; stats.status=tostring(err); warn('Script Hub: '..stats.status) end
-    end
-end
-local auto=Window:CreateTab({name='Skill Check',icon='zap'})
-section(auto,'Automation')
-toggle(auto,'Auto Perfect Skill Check','Skill',false,function(v) cfg.skill=v end)
--- Explicit modes avoid misdetecting a tablet with a keyboard.
-for _,m in ipairs({'Auto','Keyboard','Touch','Controller'}) do local selected=m; button(auto,'Input: '..selected,function() cfg.mode=selected; notify('Input',selected) end) end
-slider(auto,'Timing compensation (ms)','SkillDelay',0,200,0,function(v) cfg.delay=v end)
-slider(auto,'Target center offset','SkillCenter',0,359,109,function(v) cfg.center=v; cfg.normalConfirmed=false end)
-slider(auto,'Target half width','SkillWidth',1,30,7,function(v) cfg.half=v; cfg.normalConfirmed=false end)
-section(auto,'Normal fallback (black zone)')
-toggle(auto,'Use normal zone if perfect is missed','NormalEnabled',true,function(v) cfg.normalEnabled=v end)
-slider(auto,'Normal center offset from perfect (degrees)','NormalOffset',-90,90,20,function(v) cfg.normalOffset=v; cfg.normalConfirmed=false end)
-slider(auto,'Normal half width (degrees)','NormalWidth',1,45,12,function(v) cfg.normalHalf=v; cfg.normalConfirmed=false end)
-slider(auto,'Window safety margin (degrees)','NormalGuard',0,5,1,function(v) cfg.guard=v end)
-button(auto,'Confirm normal zone calibration',function()
-    if math.abs(cfg.normalOffset)-cfg.normalHalf<cfg.half or math.abs(cfg.normalOffset)+cfg.normalHalf>=180 then
-        cfg.normalConfirmed=false; notify('Normal fallback','Invalid or overlapping zones'); return
-    end
-    cfg.normalConfirmed=true; notify('Normal fallback','Calibration accepted for this session; not verified by server')
-end)
-button(auto,'Clear normal zone calibration',function() cfg.normalConfirmed=false; notify('Normal fallback','Normal zone disabled until confirmed') end)
-
-toggle(auto,'Touch GUI inset','TouchInset',true,function(v) cfg.inset=v end)
-button(auto,'Skill Check diagnostics',function()
-    local f,l,g=getSkill(); local t=getTouch()
-    notify('Skill Check',string.format('%s | %s | observed %d | inputs %d | errors %d | GUI %s | touch %s',stats.status,mode(),stats.observed,stats.attempts,stats.errors,tostring(f~=nil),tostring(t~=nil)))
-end)
-button(auto,'Reset statistics',function() stats.observed=0; stats.attempts=0; stats.errors=0; stats.missed=0; stats.perfectAttempts=0; stats.normalAttempts=0 end)
-section(auto,'Other')
-toggle(auto,'Auto Interact (keyboard E)','AutoInteract',false,function(v) cfg.autoInteract=v end)
-local lastInteract=0
+input.Text='Entrada: '..describeInput(UIS:GetLastInputType())
+bind(UIS.LastInputTypeChanged,function(t) input.Text='Entrada: '..describeInput(t) end)
+bind(area:GetPropertyChangedSignal('AbsoluteSize'),layout)
+local count,elapsed=0,0
 bind(RunService.RenderStepped,function(dt)
-    if not active then return end
-    if dt>0 then stats.fps=stats.fps==0 and 1/dt or stats.fps*0.95+0.05/dt end
-    tickSkill()
-    if cfg.autoInteract and not (testGui and testGui.Parent) and mode()=='Keyboard' and not currentFrame and os.clock()-lastInteract>=0.25 then
-        lastInteract=os.clock(); inputAction('Keyboard',false)
+    count=count+1; elapsed=elapsed+dt
+    if elapsed>=1 then
+        monitor.Text=string.format('FPS: %d',math.floor(count/elapsed+.5))
+        count=0; elapsed=0
     end
 end)
-
-local playerTab=Window:CreateTab({name='Player',icon='move'})
-section(playerTab,'Movement')
-local originals=setmetatable({},{__mode='k'})
-local function remember(h) if h and not originals[h] then originals[h]={jump=h.JumpPower,use=h.UseJumpPower} end end
-slider(playerTab,'Jump Power','Jump',50,200,50,function(v) cfg.jump=v; local h=hum(); if h then remember(h); if v~=50 then h.UseJumpPower=true; h.JumpPower=v elseif originals[h] then h.UseJumpPower=originals[h].use; h.JumpPower=originals[h].jump end end end)
-bind(player.CharacterAdded,function(c)
-    clearSkill()
-    local h=c:WaitForChild('Humanoid',5); if not active or not h then return end
-    remember(h); if cfg.jump~=50 then h.UseJumpPower=true; h.JumpPower=cfg.jump end
-end)
-local originalLight={Brightness=Lighting.Brightness,FogEnd=Lighting.FogEnd,Ambient=Lighting.Ambient,OutdoorAmbient=Lighting.OutdoorAmbient}
-local function lighting()
-    Lighting.Brightness=cfg.bright and 3 or originalLight.Brightness
-    Lighting.Ambient=cfg.bright and Color3.new(1,1,1) or originalLight.Ambient
-    Lighting.OutdoorAmbient=cfg.bright and Color3.new(1,1,1) or originalLight.OutdoorAmbient
-    Lighting.FogEnd=(cfg.fog or cfg.bright) and 100000 or originalLight.FogEnd
-end
-section(playerTab,'Graphics')
-toggle(playerTab,'Fullbright','Bright',false,function(v) cfg.bright=v; lighting() end)
-toggle(playerTab,'No Fog','Fog',false,function(v) cfg.fog=v; lighting() end)
-local originalFOV=setmetatable({},{__mode='k'})
-local function applyFOV()
-    local cam=workspace.CurrentCamera; if not cam then return end
-    if cfg.fovEnabled then if not originalFOV[cam] then originalFOV[cam]=cam.FieldOfView end; cam.FieldOfView=cfg.fov
-    elseif originalFOV[cam] then cam.FieldOfView=originalFOV[cam]; originalFOV[cam]=nil end
-end
-toggle(playerTab,'Custom FOV','FOVEnabled',false,function(v) cfg.fovEnabled=v; applyFOV() end)
-slider(playerTab,'Field of View','FOV',40,110,70,function(v) cfg.fov=v; applyFOV() end)
-bind(workspace:GetPropertyChangedSignal('CurrentCamera'),applyFOV)
-
-local esp=Window:CreateTab({name='Visuals',icon='eye'})
-local markers={}
-local palette={killer=Color3.fromRGB(255,65,75),survivor=Color3.fromRGB(55,230,120),generator=Color3.fromRGB(255,170,50),hook=Color3.fromRGB(160,110,240),pallet=Color3.fromRGB(60,220,220),window=Color3.fromRGB(100,170,255),gate=Color3.fromRGB(245,245,245)}
-local function removeMarker(obj)
-    local m=markers[obj]; if not m then return end
-    m.highlight:Destroy(); if m.gui then m.gui:Destroy() end; markers[obj]=nil
-end
-local function mark(obj,part,kind,label)
-    if not obj.Parent or not part or not part.Parent then return end
-    local m=markers[obj]; if m and (m.kind~=kind or m.part~=part) then removeMarker(obj); m=nil end
-    if not m then
-        local h=Instance.new('Highlight'); h.Name='SH_VD_Marker'; h.Adornee=obj; h.DepthMode=Enum.HighlightDepthMode.AlwaysOnTop; h.FillColor=palette[kind]; h.OutlineColor=palette[kind]; h.FillTransparency=0.65; h.Parent=obj
-        local gui=Instance.new('BillboardGui'); gui.Name='SH_VD_Label'; gui.Adornee=part; gui.Size=UDim2.fromOffset(180,28); gui.StudsOffset=Vector3.new(0,3,0); gui.AlwaysOnTop=true; gui.Parent=part
-        local text=Instance.new('TextLabel'); text.BackgroundTransparency=1; text.Size=UDim2.fromScale(1,1); text.Font=Enum.Font.GothamBold; text.TextColor3=palette[kind]; text.TextStrokeTransparency=0.3; text.TextSize=13; text.Parent=gui
-        m={highlight=h,gui=gui,text=text,kind=kind,part=part,label=label}; markers[obj]=m
-    end
-    local r=root(); local suffix=cfg.distance and r and (' [%d studs]'):format(math.floor((r.Position-part.Position).Magnitude)) or ''
-    m.text.Text=label..suffix
-end
-local function role(p)
-    local values={p.Team and p.Team.Name or '',p:GetAttribute('Role') or '',p.Character and p.Character:GetAttribute('Role') or ''}
-    for _,v in ipairs(values) do local n=norm(v); if n:find('killer',1,true) or n=='asesino' then return 'killer' elseif n:find('survivor',1,true) or n=='superviviente' then return 'survivor' end end
-    return nil -- Never assume every unclassified player is a survivor.
-end
-local aliases={generator='generator',generador='generator',hook='hook',gancho='hook',pallet='pallet',window='window',ventana='window',gate='gate',exitgate='gate'}
-local function objectKind(obj)
-    if not (obj:IsA('Model') or obj:IsA('BasePart')) then return nil end
-    return aliases[norm(obj.Name)]
-end
-local candidates={}
-local function register(o) local k=objectKind(o); if k then candidates[o]=k end end
-for _,o in ipairs(workspace:GetDescendants()) do register(o) end
-bind(workspace.DescendantAdded,register)
-bind(workspace.DescendantRemoving,function(o) candidates[o]=nil; removeMarker(o) end)
-section(esp,'Players')
-for _,k in ipairs({'killer','survivor'}) do local kind=k; toggle(esp,kind..' ESP','ESP_'..kind,false,function(v) cfg[kind]=v; if not v then for o,m in pairs(markers) do if m.kind==kind then removeMarker(o) end end end end) end
-section(esp,'Objects')
-for _,k in ipairs({'generator','hook','pallet','window','gate'}) do local kind=k; toggle(esp,kind..' ESP','ESP_'..kind,false,function(v) cfg[kind]=v; if not v then for o,m in pairs(markers) do if m.kind==kind then removeMarker(o) end end end end) end
-toggle(esp,'Distance labels','Distance',true,function(v) cfg.distance=v end)
-local function updateESP()
-    local keep={}
-    for _,p in ipairs(Players:GetPlayers()) do if p~=player then
-        local c=p.Character; local k=role(p); local h=c and c:FindFirstChildOfClass('Humanoid'); local part=c and c:FindFirstChild('HumanoidRootPart')
-        if k and cfg[k] and h and h.Health>0 and part then keep[c]=true; mark(c,part,k,p.Name..' / '..k) end
-    end end
-    for o,k in pairs(candidates) do if not o.Parent then candidates[o]=nil elseif cfg[k] then
-        local part=o:IsA('BasePart') and o or o.PrimaryPart or o:FindFirstChildWhichIsA('BasePart',true)
-        if part then keep[o]=true; mark(o,part,k,k) end
-    end end
-    for o in pairs(markers) do if not keep[o] then removeMarker(o) end end
-end
-local espTime=0
-bind(RunService.Heartbeat,function(dt) espTime=espTime+dt; if active and espTime>=0.25 then espTime=0; updateESP() end end)
-
-local settings=Window:CreateTab({name='Settings',icon='settings'})
-section(settings,'System')
-section(settings,'Responsive menu')
-slider(settings,'Menu scale limit (0 = Auto)','SH_MenuScale',0,100,0,function(v) manualScale=v/100; resizeHub() end)
-button(settings,'Automatic menu size',function() manualScale=0; pcall(function() Window:Set('SH_MenuScale',0) end); resizeHub() end)
-section(settings,'System utilities')
-button(settings,'FPS / device report',function() local c=workspace.CurrentCamera; local s=c and c.ViewportSize; notify('System',string.format('FPS %.0f | %s | %s',stats.fps,mode(),s and tostring(s) or '?')) end)
-button(settings,'Rescan objects',function() candidates={}; for _,o in ipairs(workspace:GetDescendants()) do register(o) end; notify('Visuals','Object rescan complete') end)
-button(settings,'Restore player / graphics',function()
-    cfg.bright=false; cfg.fog=false; cfg.fovEnabled=false; cfg.jump=50; lighting(); applyFOV()
-    for h,v in pairs(originals) do if h.Parent then h.JumpPower=v.jump; h.UseJumpPower=v.use end end
-    pcall(function() Window:Set('Jump',50); Window:Set('Bright',false); Window:Set('Fog',false); Window:Set('FOVEnabled',false) end)
-end)
-local function cleanup()
-    if not active then return end; active=false; cfg.skill=false; cfg.autoInteract=false; clearSkill()
+ui.Destroying:Connect(function()
     for _,c in ipairs(connections) do c:Disconnect() end
-    for o in pairs(markers) do removeMarker(o) end
-    for h,v in pairs(originals) do if h.Parent then h.JumpPower=v.jump; h.UseJumpPower=v.use end end
-    for c,v in pairs(originalFOV) do if c.Parent then c.FieldOfView=v end end
-    for k,v in pairs(originalLight) do Lighting[k]=v end
-    pcall(function() Window:Unload() end)
-    if env.ScriptHubVDCleanup==cleanup then env.ScriptHubVDCleanup=nil end
-end
-env.ScriptHubVDCleanup=cleanup
-button(settings,'Unload Script',function() local fn=env.ScriptHubVDCleanup; if fn then fn() end end)
--- V11: bounded telemetry and session controls. No claims of server-confirmed success.
-local log=Core.ring(120)
-local frameTimes=Core.ring(240)
-local sessionStart=os.clock()
-local lastStatus=nil
-local counters={respawns=0,guiChanges=0,modeChanges=0,errors=0,refreshes=0,peakMarkers=0}
-local function event(kind,detail)
-    Core.push(log,{time=os.clock()-sessionStart,kind=kind,detail=tostring(detail or '')})
-end
-local function prettyTime(seconds)
-    return string.format('%02d:%02d',math.floor(seconds/60),math.floor(seconds%60))
-end
-local function deviceReport()
-    local cam=workspace.CurrentCamera
-    local viewport=cam and cam.ViewportSize
-    local inset=GuiService:GetGuiInset()
-    return table.concat({
-        'Input: '..mode(),
-        'Display profile: '..screenProfile(),
-        'Menu scale: '..string.format('%.0f%%',uiScaleValue*100),
-        'Touch control: '..touchStatus,
-        'Touch test: '..touchTrace.test,
-        'Touch down / up / errors: '..touchTrace.down..' / '..touchTrace.up..' / '..touchTrace.failed,
-        'Last input detail: '..touchTrace.last,
-        'Last input: '..tostring(UIS:GetLastInputType()),
-        'Touch: '..tostring(UIS.TouchEnabled),
-        'Keyboard: '..tostring(UIS.KeyboardEnabled),
-        'Gamepad: '..tostring(UIS.GamepadEnabled),
-        'Viewport: '..(viewport and tostring(viewport) or 'Unavailable'),
-        'GUI inset: '..tostring(inset),
-        'VirtualInputManager: '..tostring(VIM~=nil),
-        'Controller mapping: unverified'
-    },'\n')
-end
-local function performanceReport()
-    local samples=Core.recent(frameTimes)
-    return string.format('FPS %.1f | Mean %.1f ms | P95 %.1f ms | samples %d | markers %d | candidates %d | connections %d',stats.fps,Core.average(samples)*1000,Core.percentile(samples,.95)*1000,#samples,Core.count(markers),Core.count(candidates),#connections)
-end
-local function skillReport()
-    local frame,line,goal=getSkill()
-    local touch=getTouch()
-    local rows={
-        'Status: '..stats.status,
-        'Mode: '..mode(),
-        'Prompts observed: '..stats.observed,
-        'Inputs attempted: '..stats.attempts,
-        'Perfect / normal inputs: '..stats.perfectAttempts..' / '..stats.normalAttempts,
-        'Normal calibrated: '..tostring(cfg.normalConfirmed),
-        'Normal offset / half width: '..cfg.normalOffset..' / '..cfg.normalHalf,
-        'Safety margin: '..cfg.guard,
-        'Input errors: '..stats.errors,
-        'Touch test: '..touchTrace.test,
-        'Last input detail: '..touchTrace.last,
-        'Prompts closed without input: '..stats.missed,
-        'Target offset: '..cfg.center,
-        'Target half width: '..cfg.half,
-        'Timing compensation: '..cfg.delay..' ms',
-        'GUI frame: '..(frame and frame:GetFullName() or 'Not found'),
-        'Needle: '..(line and tostring(line.Rotation) or 'Not found'),
-        'Goal: '..(goal and tostring(goal.Rotation) or 'Not found'),
-        'Touch control: '..(touch and touch:GetFullName() or 'Not found'),
-        'Algorithm: '..tostring(state.reason),
-        'Predicted angular error: '..tostring(state.predictedError or 'Unavailable'),
-        'Server result: not verified'
-    }
-    return table.concat(rows,'\n')
-end
-local function sessionReport()
-    local rows={'Script Hub V11 diagnostic report','Session: '..prettyTime(os.clock()-sessionStart),deviceReport(),performanceReport(),skillReport(),string.format('Respawns %d | mode changes %d | GUI changes %d | refreshes %d | peak markers %d',counters.respawns,counters.modeChanges,counters.guiChanges,counters.refreshes,counters.peakMarkers),'Recent events:'}
-    for _,e in ipairs(Core.recent(log,25)) do rows[#rows+1]=prettyTime(e.time)..' ['..e.kind..'] '..e.detail end
-    return table.concat(rows,'\n')
-end
-local function showReport(name,report)
-    print('[Script Hub] '..name..'\n'..report)
-    notify(name,report:sub(1,450))
-end
-local diag=Window:CreateTab({name='Diagnostics',icon='activity'})
-section(diag,'Status and inspection')
-button(diag,'Test mobile touch on hub button',testTouch)
-button(diag,'Device capabilities',function() showReport('Device',deviceReport()) end)
-button(diag,'Performance report',function() showReport('Performance',performanceReport()) end)
-button(diag,'Skill check report',function() showReport('Skill Check',skillReport()) end)
-button(diag,'Session report',function() showReport('Session',sessionReport()) end)
-button(diag,'Copy session report (if supported)',function()
-    if type(setclipboard)~='function' then notify('Report','Clipboard unavailable; use console'); return end
-    local success,err=pcall(setclipboard,sessionReport())
-    notify('Report',success and 'Copied' or tostring(err))
 end)
-button(diag,'Clear session history',function()
-    log=Core.ring(120); frameTimes=Core.ring(240); sessionStart=os.clock()
-    stats.attempts=0; stats.errors=0; stats.observed=0; stats.missed=0; stats.perfectAttempts=0; stats.normalAttempts=0
-    for k in pairs(counters) do counters[k]=0 end
-    event('session','History cleared'); notify('Diagnostics','History cleared')
-end)
-section(diag,'Offline simulation')
-local testRunning=false
-button(diag,'Run 200 simulated cases',function()
-    if testRunning then return end
-    testRunning=true
-    task.spawn(function()
-        local ok,result=pcall(Core.runTests)
-        testRunning=false
-        if not active then return end
-        if not ok then event('test error',result); notify('Simulation',tostring(result)); return end
-        local lines={string.format('%d/%d timing cases passed',result.passed,result.count),string.format('Geometry %d | reset %d | no duplicate %d',result.geometry,result.reset,result.unique)}
-        for name,g in pairs(result.groups) do lines[#lines+1]=name..': '..g.passed..'/'..g.count end
-        lines[#lines+1]=string.format('Perfect %d | normal %d | outside %d | no input %d',result.perfect,result.normal,result.unsafe,result.noInput)
-        lines[#lines+1]='Model only; no Roblox input or server test.'
-        local summary=table.concat(lines,'\n'); event('simulation',lines[1]); showReport('Simulation',summary)
-    end)
-end)
-local previousInput=mode()
-local previousGui=nil
-local lastRefresh=0
-bind(RunService.Heartbeat,function(dt)
-    if not active then return end
-    if finite(dt) and dt>0 then Core.push(frameTimes,dt) end
-    lastRefresh=lastRefresh+dt
-    if lastRefresh<0.5 then return end
-    lastRefresh=0; counters.refreshes=counters.refreshes+1
-    if stats.status~=lastStatus then event('skill status',stats.status); lastStatus=stats.status end
-    local input=mode()
-    if previousInput~=input then counters.modeChanges=counters.modeChanges+1; event('device',previousInput..' -> '..input); previousInput=input end
-    local frame=getSkill()
-    if previousGui~=frame then counters.guiChanges=counters.guiChanges+1; event('prompt',frame and 'Visible' or 'Closed'); previousGui=frame end
-    counters.peakMarkers=math.max(counters.peakMarkers,Core.count(markers))
-end)
-bind(player.CharacterAdded,function() counters.respawns=counters.respawns+1; event('character','Respawn') end)
-button(settings,'Pause automation',function()
-    cfg.skill=false; cfg.autoInteract=false
-    pcall(function() Window:Set('Skill',false); Window:Set('AutoInteract',false) end)
-    event('system','Automation paused'); notify('System','Skill Check and interaction paused')
-end)
-button(settings,'Show configuration',function()
-    local rows={}
-    for key,value in pairs(cfg) do rows[#rows+1]=key..' = '..tostring(value) end
-    table.sort(rows); showReport('Configuration',table.concat(rows,'\n'))
-end)
-event('session','V11 initialized')
-
--- Independent manual practice panel. It uses genuine keyboard/touch/gamepad events,
--- never the live game's prompt. It is useful for testing actual device controls.
-local practice={gui=nil,connections={},running=false,round=0,hit=0,miss=0,errors={},speed=180,width=10,center=0,angle=0,started=0,lastMessage='',pausedSkill=false}
-local function practiceConnect(signal,fn)
-    local c=signal:Connect(function(...) if practice.gui then fn(...) end end)
-    practice.connections[#practice.connections+1]=c
-    return c
-end
-local function closePractice()
-    practice.running=false
-    for _,c in ipairs(practice.connections) do c:Disconnect() end
-    practice.connections={}
-    if practice.gui then practice.gui:Destroy(); practice.gui=nil end
-end
-local function create(class,parent,props)
-    local instance=Instance.new(class)
-    for k,v in pairs(props) do instance[k]=v end
-    instance.Parent=parent
-    return instance
-end
-local function corner(parent,radius)
-    return create('UICorner',parent,{CornerRadius=UDim.new(0,radius)})
-end
-local function textStyle(parent,name,text,pos,size,fontSize)
-    return create('TextLabel',parent,{
-        Name=name,Text=text,Position=pos,Size=size,BackgroundTransparency=1,
-        TextColor3=Color3.fromRGB(232,237,248),TextSize=fontSize,
-        Font=Enum.Font.Gotham,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Center
-    })
-end
-local function practiceButton(parent,name,caption,pos,size,color,fn)
-    local b=create('TextButton',parent,{
-        Name=name,Text=caption,Position=pos,Size=size,
-        BackgroundColor3=color,TextColor3=Color3.fromRGB(245,247,255),
-        Font=Enum.Font.GothamBold,TextSize=14,AutoButtonColor=true
-    })
-    corner(b,9); practiceConnect(b.Activated,fn); return b
-end
-local function openPractice()
-    if practice.gui then closePractice(); return end
-    cfg.skill=false; cfg.autoInteract=false
-    pcall(function() Window:Set('Skill',false); Window:Set('AutoInteract',false) end)
-    practice.round=0; practice.hit=0; practice.miss=0; practice.errors={}; practice.running=false
-    local gui=create('ScreenGui',pg,{Name='SH_VD_V11_Practice',ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=150})
-    practice.gui=gui
-    local panel=create('Frame',gui,{
-        Name='Panel',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),
-        Size=UDim2.fromScale(.94,.88),BackgroundColor3=Color3.fromRGB(17,23,38),BorderSizePixel=0
-    })
-    corner(panel,15)
-    create('UISizeConstraint',panel,{MaxSize=Vector2.new(490,650)})
-    create('UIStroke',panel,{Color=Color3.fromRGB(65,83,121),Thickness=1})
-    local header=textStyle(panel,'Title','SKILL CHECK LAB',UDim2.fromScale(.05,.025),UDim2.fromScale(.9,.07),19)
-    header.Font=Enum.Font.GothamBold
-    local hint=textStyle(panel,'Hint','Manual practice only | Space / A / Touch',UDim2.fromScale(.05,.09),UDim2.fromScale(.9,.065),12)
-    hint.TextColor3=Color3.fromRGB(154,173,203)
-    local dial=create('Frame',panel,{
-        Name='Dial',AnchorPoint=Vector2.new(.5,0),Position=UDim2.fromScale(.5,.19),
-        Size=UDim2.fromScale(.56,.38),BackgroundColor3=Color3.fromRGB(28,39,61),BorderSizePixel=0
-    })
-    create('UIAspectRatioConstraint',dial,{AspectRatio=1,AspectType=Enum.AspectType.FitWithinMaxSize})
-    corner(dial,500)
-    create('UIStroke',dial,{Color=Color3.fromRGB(100,122,160),Thickness=2})
-    local centerDot=create('Frame',dial,{Name='Center',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(.07,.07),BackgroundColor3=Color3.fromRGB(209,222,245),BorderSizePixel=0})
-    corner(centerDot,500)
-    local marks={}
-    for i=0,59 do
-        local a=i*6
-        local r=math.rad(a-90)
-        local mark=create('Frame',dial,{
-            Name='Tick'..i,AnchorPoint=Vector2.new(.5,.5),
-            Position=UDim2.fromScale(.5+math.cos(r)*.43,.5+math.sin(r)*.43),
-            Size=UDim2.fromScale(.015,i%5==0 and .075 or .04),Rotation=a,
-            BackgroundColor3=Color3.fromRGB(91,106,135),BorderSizePixel=0
-        })
-        marks[#marks+1]={angle=a,node=mark}
-    end
-    local arm=create('Frame',dial,{Name='NeedlePivot',AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
-    local needle=create('Frame',arm,{Name='Needle',AnchorPoint=Vector2.new(.5,1),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromScale(.025,.42),BackgroundColor3=Color3.fromRGB(253,189,100),BorderSizePixel=0})
-    corner(needle,5)
-    local result=textStyle(panel,'Result','Choose Start to begin',UDim2.fromScale(.05,.57),UDim2.fromScale(.9,.075),15)
-    local summary=textStyle(panel,'Summary','0 hits | 0 misses',UDim2.fromScale(.05,.65),UDim2.fromScale(.9,.06),13)
-    local function updateSummary()
-        local total=practice.hit+practice.miss
-        local accuracy=total>0 and 100*practice.hit/total or 0
-        summary.Text=string.format('%d hits | %d misses | %.0f%%',practice.hit,practice.miss,accuracy)
-    end
-    local function setTarget()
-        for _,m in ipairs(marks) do
-            local inside=math.abs(wrap(m.angle-practice.center))<=practice.width
-            m.node.BackgroundColor3=inside and Color3.fromRGB(92,236,166) or Color3.fromRGB(91,106,135)
-        end
-    end
-    local function beginRound()
-        practice.round=practice.round+1
-        practice.center=(practice.round*83+37)%360
-        practice.angle=(practice.center-100)%360
-        practice.started=os.clock(); practice.running=true
-        setTarget(); arm.Rotation=practice.angle
-        result.Text='Press when the needle enters green'; result.TextColor3=Color3.fromRGB(232,237,248)
-    end
-    local function finishRound(success,angleError,message)
-        if not practice.running then return end
-        practice.running=false
-        if success then practice.hit=practice.hit+1 else practice.miss=practice.miss+1 end
-        if finite(angleError) then practice.errors[#practice.errors+1]=math.abs(angleError) end
-        result.Text=message; result.TextColor3=success and Color3.fromRGB(92,236,166) or Color3.fromRGB(255,120,120)
-        updateSummary()
-    end
-    local function manualInput()
-        if not practice.running then return end
-        local elapsed=os.clock()-practice.started
-        local angle=(practice.center-100+elapsed*practice.speed)%360
-        local errorAngle=wrap(angle-practice.center)
-        local success=math.abs(errorAngle)<=practice.width
-        finishRound(success,errorAngle,string.format('%s | %.1f degrees',success and 'HIT' or 'MISS',errorAngle))
-    end
-    practiceButton(panel,'Start','START / NEXT',UDim2.fromScale(.05,.73),UDim2.fromScale(.43,.09),Color3.fromRGB(52,89,155),beginRound)
-    practiceButton(panel,'Hit','CHECK',UDim2.fromScale(.52,.73),UDim2.fromScale(.43,.09),Color3.fromRGB(40,126,99),manualInput)
-    practiceButton(panel,'Reset','RESET',UDim2.fromScale(.05,.85),UDim2.fromScale(.43,.09),Color3.fromRGB(59,69,91),function()
-        practice.running=false; practice.hit=0; practice.miss=0; practice.round=0; practice.errors={}; updateSummary(); result.Text='Reset. Choose Start.'
-    end)
-    practiceButton(panel,'Close','CLOSE',UDim2.fromScale(.52,.85),UDim2.fromScale(.43,.09),Color3.fromRGB(109,51,68),closePractice)
-    practiceConnect(UIS.InputBegan,function(input,processed)
-        if processed or UIS:GetFocusedTextBox() then return end
-        if input.KeyCode==Enum.KeyCode.Space or input.KeyCode==Enum.KeyCode.ButtonA then manualInput() end
-    end)
-    practiceConnect(RunService.RenderStepped,function()
-        if not practice.running then return end
-        local travel=(os.clock()-practice.started)*practice.speed
-        practice.angle=(practice.center-100+travel)%360
-        arm.Rotation=practice.angle
-        if travel>100+practice.width+30 then finishRound(false,nil,'MISSED | choose Next') end
-    end)
-    event('practice','Manual practice opened; automation paused')
-end
-local lab=Window:CreateTab({name='Practice Lab',icon='target'})
-section(lab,'Manual device testing')
-slider(lab,'Practice speed','PracticeSpeed',60,480,180,function(v) practice.speed=v end)
-slider(lab,'Practice target half width','PracticeWidth',6,30,10,function(v) practice.width=v end)
-button(lab,'Open manual Skill Check Lab',openPractice)
-button(lab,'Close lab',closePractice)
-button(lab,'Practice results',function()
-    local total=practice.hit+practice.miss
-    showReport('Manual practice',string.format('Rounds %d | Hits %d | Misses %d | Accuracy %.1f%% | Mean absolute error %.1f degrees',total,practice.hit,practice.miss,total>0 and practice.hit/total*100 or 0,Core.average(practice.errors)))
-end)
--- Additional bounded inspection of the current GUI; no modification of unknown UI.
-button(diag,'Inspect visible prompt geometry',function()
-    local frame,line,goal=getSkill(); local touch=getTouch()
-    local rows={}
-    local function describe(name,obj)
-        if not obj then rows[#rows+1]=name..': not found'; return end
-        rows[#rows+1]=name..': '..obj:GetFullName()
-        rows[#rows+1]='Position '..tostring(obj.AbsolutePosition)..' | Size '..tostring(obj.AbsoluteSize)..' | Rotation '..tostring(obj.Rotation)
-        local screen=obj:FindFirstAncestorWhichIsA('ScreenGui')
-        if screen then rows[#rows+1]='IgnoreGuiInset '..tostring(screen.IgnoreGuiInset)..' | Enabled '..tostring(screen.Enabled) end
-    end
-    describe('Prompt',frame); describe('Needle',line); describe('Goal',goal); describe('Touch',touch)
-    showReport('GUI geometry',table.concat(rows,'\n'))
-end)
-local oldCleanup=env.ScriptHubVDCleanup
-local function extendedCleanup()
-    closePractice()
-    if testGui and testGui.Parent then testGui:Destroy() end
-    if oldCleanup then oldCleanup() end
-    if env.ScriptHubVDCleanup==extendedCleanup then env.ScriptHubVDCleanup=nil end
-end
-env.ScriptHubVDCleanup=extendedCleanup
-
-notify('Bienvenido a Script Hub','Acceso verificado. Eclipse Edition V12.1.')
+close.Activated:Connect(function() ui:Destroy() end)
+layout()
