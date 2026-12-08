@@ -1,12 +1,24 @@
 -- Script Hub / CEN - Visual Edition V12.1.4: original branding, local demo key and responsive visual interface.
 -- No interaction with third-party experiences. Demo key is not an authentication security boundary.
--- Uses standard Roblox client APIs; no external loader or executor-specific APIs.
+-- Requires the official Rayfield Gen2 ModuleScript installed in ReplicatedStorage as RayfieldGen2.
+-- No remote code execution, no executor APIs.
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 if not player then return end
 local pg = player:WaitForChild("PlayerGui", 15)
 if not pg then return end
+local ReplicatedStorage = game:GetService('ReplicatedStorage')
+local module = ReplicatedStorage:WaitForChild('RayfieldGen2', 10)
+if not module or not module:IsA('ModuleScript') then
+    warn('[CEN] Install the official Rayfield Gen2 ModuleScript in ReplicatedStorage as RayfieldGen2.')
+    return
+end
+local okRayfield, Rayfield = pcall(require, module)
+if not okRayfield or type(Rayfield) ~= 'table' or type(Rayfield.CreateWindow) ~= 'function' then
+    warn('[CEN] Rayfield Gen2 module could not be loaded.')
+    return
+end
 
 local function make(class, parent, props)
     local o = Instance.new(class)
@@ -316,7 +328,7 @@ local white=Color3.fromRGB(245,243,255)
 local muted=Color3.fromRGB(190,181,209)
 local green=Color3.fromRGB(73,238,151)
 local red=Color3.fromRGB(255,91,110)
-local ui=make('ScreenGui',pg,{Name='CENVisualMenu',ResetOnSpawn=false,DisplayOrder=20,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local ui=make('ScreenGui',pg,{Name='CENVisualMenu',ResetOnSpawn=false,DisplayOrder=1000,ZIndexBehavior=Enum.ZIndexBehavior.Sibling,Enabled=false})
 ui.ScreenInsets=Enum.ScreenInsets.CoreUISafeInsets
 local area=make('Frame',ui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1})
 local panel=make('Frame',area,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),BackgroundColor3=Color3.fromRGB(17,13,28),BorderSizePixel=0,ClipsDescendants=true})
@@ -337,7 +349,7 @@ end
 local function label(parent,text,size,color)
     return make('TextLabel',parent,{Text=text,TextSize=size,TextColor3=color or white,Font=Enum.Font.GothamMedium,BackgroundTransparency=1,TextWrapped=true,TextXAlignment=Enum.TextXAlignment.Left})
 end
-local title=label(panel,'SCRIPT HUB',20); title.Font=Enum.Font.GothamBold
+local title=label(panel,'SCRIPT HUB | PRACTICE',20); title.Font=Enum.Font.GothamBold
 local sub=label(panel,'VIOLENCE DISTRICT / TRAINING / V12.1.4',10,muted)
 local close=make('TextButton',panel,{Text='×',TextSize=24,TextColor3=white,BackgroundColor3=Color3.fromRGB(44,34,60),BorderSizePixel=0,Selectable=true}); round(close,8)
 local tabs=make('ScrollingFrame',panel,{BackgroundTransparency=1,BorderSizePixel=0,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3})
@@ -470,8 +482,8 @@ local function layout()
     title.Position=UDim2.fromOffset(12,4); title.Size=UDim2.new(1,-60,0,24)
     sub.Position=UDim2.fromOffset(12,27); sub.Size=UDim2.new(1,-60,0,14)
     close.Position=UDim2.new(1,-44,0,5); close.Size=UDim2.fromOffset(36,36)
-    tabs.Position=UDim2.fromOffset(9,44); tabs.Size=UDim2.new(1,-18,0,42)
-    scroll.Position=UDim2.fromOffset(10,91); scroll.Size=UDim2.new(1,-20,1,-98)
+    tabs.Visible=false
+    scroll.Position=UDim2.fromOffset(10,52); scroll.Size=UDim2.new(1,-20,1,-60)
     if screenText and screenText.Parent then screenText.Text=string.format('Área útil: %d × %d | %s',sz.X,sz.Y,small and 'Compacta' or 'Amplia') end
 end
 local function style()
@@ -562,7 +574,7 @@ render=function()
         button('Restaurar configuración',function() for k,v in pairs(defaults) do settings[k]=v end; save(); render() end)
         button('Repetir bienvenida',function() if not ui.Enabled then return end; ui.Enabled=false; local ok,e=pcall(showWelcome); if ui.Parent then ui.Enabled=true end; if not ok then error(e) end end)
         row('Discord: Script Hub · Creado por CEN')
-        button('Cerrar Script Hub',function() ui:Destroy() end)
+        row('Usa × para volver al menú Rayfield Gen2.')
     elseif page=='Diagnóstico' then
         row('Diagnóstico y estadísticas',true)
         statText=row(statsString())
@@ -572,11 +584,6 @@ render=function()
         button('Borrar estadísticas',function() totals={attempts=0,perfect=0,normal=0,miss=0,reaction=0,reactionN=0}; perMode={}; render() end)
     end
     style()
-end
-for i,name in ipairs({'Inicio','Skill Check','Superviviente','Asesino','Visuales','Dispositivo','Rendimiento','Ajustes','Diagnóstico'}) do
-    local b=make('TextButton',tabs,{Size=UDim2.fromOffset(math.max(80,#name*8+20),36),LayoutOrder=i,Text=name,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=white,BackgroundColor3=Color3.fromRGB(42,32,61),BorderSizePixel=0,Selectable=true}); round(b,8)
-    tabButtons[name]=b
-    b.Activated:Connect(function() page=name; render() end)
 end
 bind(area:GetPropertyChangedSignal('AbsoluteSize'),layout)
 bind(UIS.LastInputTypeChanged,function(t) lastInput=t.Name; if inputText and inputText.Parent then inputText.Text='Entrada: '..lastInput end end)
@@ -609,9 +616,124 @@ bind(RS.RenderStepped,function(dt)
         s.hit.Position=UDim2.fromScale(.08+.64*(.5+.5*math.sin(elapsed*3.5)),.32+.23*(.5+.5*math.cos(elapsed*4)))
     end
 end)
-ui.Destroying:Connect(function()
+local window = Rayfield:CreateWindow({
+    name='Script Hub', subtitle='Violence District | V12.1.4 | CEN',
+    theme='amethyst', sidebarLayout=true,
+    configuration={autoSave=false,autoLoad=false}
+})
+local function hidePractice()
+    cancelPractice()
+    ui.Enabled=false
+    if not window.unloaded then window:Show() end
+end
+local function openPractice(mode)
+    if window.unloaded then return end
+    cancelPractice()
+    for _,obj in ipairs(holder:GetChildren()) do
+        if not obj:IsA('UIListLayout') then obj:Destroy() end
+    end
+    order=0; scroll.CanvasPosition=Vector2.new(0,0)
+    screenText=nil; perfText=nil; inputText=nil; statText=nil
+    row(mode.name,true)
+    statText=row(statsString())
+    addPractice(holder,mode)
+    style()
+    window:Hide()
+    ui.Enabled=true
+end
+local function tab(name) return window:CreateTab({name=name}) end
+local function text(t,name,body) return t:CreateText({name=name,text=body}) end
+local function buttonRF(t,name,fn)
+    return t:CreateButton({name=name,callback=function()
+        if not running then return end
+        local ok,e=pcall(fn)
+        if not ok then errors=errors+1; warn('[CEN]',e) end
+    end})
+end
+local function selectSetting(t,name,key,options,after)
+    return t:CreateDropdown({name=name,flag='CEN_'..key,options=options,value=options[settings[key]] or options[1],forgetState=true,callback=function(v)
+        if type(v)=='table' then v=v[1] end
+        local idx=table.find(options,v)
+        if not idx then return end
+        settings[key]=idx; changed(); style()
+        if after then after(idx) end
+    end})
+end
+local home=tab('Home')
+text(home,'CEN Edition','Laboratorio independiente de entrenamiento manual. No modifica partidas ni automatiza entradas.')
+text(home,'Auto Skill Check','EN MANTENIMIENTO — desactivado.')
+local sessionText=text(home,'Estadísticas',statsString())
+local skill=tab('Skill Check')
+text(skill,'Auto Skill Check — En mantenimiento','Solo está disponible la práctica manual de doble zona.')
+selectSetting(skill,'Dificultad','difficulty',difficultyNames)
+local surv=tab('Survivor')
+local killer=tab('Killer')
+local groups={['Skill Check']=skill,['Superviviente']=surv,['Asesino']=killer}
+for _,mode in ipairs(modes) do
+    local selected=mode
+    buttonRF(groups[mode.group],mode.name,function() openPractice(selected) end)
+end
+local visuals=tab('Visuals')
+selectSetting(visuals,'Tema','color',{'Morado','Azul','Verde'},function(i) window:ChangeTheme(({'amethyst','cobalt','default'})[i]) end)
+selectSetting(visuals,'Brillo de práctica','brightness',{'Normal','Claro','Oscuro'})
+selectSetting(visuals,'Texto de práctica','font',{'Normal','Grande','Extra grande'})
+local fovRead=text(visuals,'FOV de muestra','70° · solo previsualización; no modifica la cámara')
+visuals:CreateSlider({name='FOV de muestra',range={50,100},increment=10,value=settings.fov,flag='CEN_fov',forgetState=true,suffix='°',callback=function(v)
+    settings.fov=v; changed(); fovRead:Set(tostring(v)..'° · solo previsualización')
+end})
+buttonRF(visuals,'Abrir previsualización FOV',function()
+    page='Visuales'; render(); window:Hide(); ui.Enabled=true
+end)
+local device=tab('Device')
+local deviceRead=text(device,'Pantalla y controles','Comprobando...')
+selectSetting(device,'Tamaño de práctica','scale',{'Automático','Compacto','Amplio'})
+local touchRead=text(device,'Prueba de entrada','Pulsaciones manuales: 0')
+buttonRF(device,'Probar pulsación manual',function() touches=touches+1; touchRead:Set('Pulsaciones manuales: '..touches) end)
+buttonRF(device,'Reiniciar prueba',function() touches=0; touchRead:Set('Pulsaciones manuales: 0') end)
+local performance=tab('Performance')
+local fpsRead=text(performance,'FPS','Comprobando...')
+performance:CreateToggle({name='Modo ligero de práctica',value=settings.low,flag='CEN_low',forgetState=true,callback=function(v) settings.low=v==true; changed() end})
+buttonRF(performance,'Reiniciar monitor',function() frameStats={fps=0,min=nil,max=0,frames=0,elapsed=0,samples=0} end)
+local diag=tab('Diagnostics')
+local diagRead=text(diag,'Informe de sesión','Sin datos')
+buttonRF(diag,'Actualizar informe',function()
+    local lines={statsString(),'Errores: '..errors}
+    for _,m in ipairs(modes) do local r=perMode[m.name]; if r then lines[#lines+1]=string.format('%s: %d / %d / %d',m.name,r.perfect,r.normal,r.miss) end end
+    diagRead:Set(table.concat(lines,'\n'))
+end)
+buttonRF(diag,'Borrar estadísticas',function() totals={attempts=0,perfect=0,normal=0,miss=0,reaction=0,reactionN=0}; perMode={}; diagRead:Set(statsString()) end)
+local prefs=tab('Settings')
+text(prefs,'Preferencias','Guardado local durante esta sesión. No persiste entre servidores.')
+prefs:CreateToggle({name='Auto Save (sesión)',value=settings.autosave,flag='CEN_autosave',forgetState=true,callback=function(v) settings.autosave=v==true; store:SetAttribute('autosave',settings.autosave); changed() end})
+buttonRF(prefs,'Guardar preferencias',save)
+buttonRF(prefs,'Cargar o restaurar preferencias',function()
+    page='Ajustes'; render(); window:Hide(); ui.Enabled=true
+end)
+buttonRF(prefs,'Repetir bienvenida',function() window:Hide(); local ok,e=pcall(showWelcome); if not window.unloaded then window:Show() end; if not ok then error(e) end end)
+text(prefs,'Script Hub','Creado por CEN · V12.1.4')
+local function cleanup()
+    if not running then return end
     running=false; roundState=nil
     for _,c in ipairs(connections) do c:Disconnect() end
+    if ui.Parent then ui:Destroy() end
+    if not window.unloaded then window:Unload() end
+end
+buttonRF(prefs,'Unload Script',cleanup)
+ui.Destroying:Connect(function()
+    if running then cleanup() end
 end)
-close.Activated:Connect(function() ui:Destroy() end)
-render()
+close.Activated:Connect(hidePractice)
+layout()
+task.spawn(function()
+    while running and not window.unloaded do
+        local cam=workspace.CurrentCamera
+        local sz=cam and cam.ViewportSize or Vector2.new(0,0)
+        pcall(function()
+            sessionText:Set(statsString())
+            deviceRead:Set(string.format('%d × %d | %s | Touch: %s | Gamepad: %s',sz.X,sz.Y,lastInput,tostring(UIS.TouchEnabled),tostring(UIS.GamepadEnabled)))
+            fpsRead:Set(string.format('FPS: %d | Mín: %d | Máx: %d',frameStats.fps,frameStats.min or 0,frameStats.max))
+        end)
+        task.wait(1)
+    end
+    cleanup()
+end)
